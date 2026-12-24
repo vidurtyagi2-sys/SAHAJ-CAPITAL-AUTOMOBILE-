@@ -32,7 +32,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
   const appUrl =
     typeof window !== 'undefined'
       ? window.location.href.split('#')[0]
-      : 'https://vidurtyagi2-sys.github.io/SAHAJ-CAPITAL-AUTOMOBILE-/';
+      : 'https://service-booking.sahajcapitalautomobile.com/';
 
   const handleCopyLink = async () => {
     try {
