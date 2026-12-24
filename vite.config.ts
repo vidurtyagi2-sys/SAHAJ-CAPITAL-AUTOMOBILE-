@@ -5,9 +5,10 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const base = command === 'build' ? '/SAHAJ-CAPITAL-AUTOMOBILE/' : '/';
   return {
-    base: '/SAHAJ-CAPITAL-AUTOMOBILE/',
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -22,7 +23,7 @@ export default defineConfig(() => {
         ],
         manifestFilename: 'manifest.webmanifest',
         manifest: {
-          id: '/SAHAJ-CAPITAL-AUTOMOBILE/',
+          id: base,
           name: 'SCA SERVICE',
           short_name: 'SCA SERVICE',
           description:
@@ -31,8 +32,8 @@ export default defineConfig(() => {
           background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait',
-          start_url: '/SAHAJ-CAPITAL-AUTOMOBILE/',
-          scope: '/SAHAJ-CAPITAL-AUTOMOBILE/',
+          start_url: base,
+          scope: base,
           lang: 'en',
           dir: 'ltr',
           categories: ['auto', 'business', 'lifestyle', 'utilities'],
