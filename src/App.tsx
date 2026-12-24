@@ -18,7 +18,6 @@ import {
   LogOut,
   ArrowUp,
   QrCode,
-  ShoppingBag,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -630,19 +629,6 @@ export default function App() {
           >
             Services / Packages
           </button>
-          <a
-            href={BUSINESS_CONFIG.storeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="py-1 border-b-2 border-transparent hover:border-[#DC2626] transition-colors cursor-pointer whitespace-nowrap text-black inline-flex items-center gap-1.5"
-            title="SCA Online Store"
-          >
-            <ShoppingBag className="w-3.5 h-3.5 text-[#DC2626]" />
-            <span>Store</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-red-100 text-[#DC2626] border border-red-200 font-extrabold uppercase tracking-wider">
-              Shop
-            </span>
-          </a>
           <button
             type="button"
             onClick={() => handleNavigateTab('contact')}
@@ -776,22 +762,6 @@ export default function App() {
                   <Wrench className="w-4 h-4 text-black" />
                   <span>Service Packages (CC Wise)</span>
                 </button>
-
-                <a
-                  href={BUSINESS_CONFIG.storeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setIsMenuOpen(false)}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl text-left text-sm font-extrabold flex items-center justify-between transition-colors cursor-pointer text-black hover:bg-red-50"
-                >
-                  <span className="flex items-center gap-3">
-                    <ShoppingBag className="w-4 h-4 text-[#DC2626]" />
-                    <span>Store (Parts &amp; Accessories)</span>
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-100 text-[#DC2626] border border-red-300 font-extrabold uppercase">
-                    Visit
-                  </span>
-                </a>
 
                 <button
                   type="button"
@@ -1023,21 +993,6 @@ export default function App() {
                     <span>Packages</span>
                   </button>
 
-                  <a
-                    href={BUSINESS_CONFIG.storeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[38px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between bg-white border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 text-black"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ShoppingBag className="w-3.5 h-3.5 shrink-0 text-[#DC2626]" />
-                      <span>Store</span>
-                    </span>
-                    <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-red-100 text-[#DC2626] font-extrabold uppercase">
-                      Shop
-                    </span>
-                  </a>
-
                   <button
                     type="button"
                     onClick={() => handleNavigateTab('contact')}
@@ -1186,12 +1141,12 @@ export default function App() {
       {/* FIXED BOTTOM NAVIGATION BAR ON MOBILE */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#DC2626] grid grid-cols-5 items-center h-16 px-1 text-black"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#DC2626] grid grid-cols-4 items-center h-16 px-1 text-black"
       >
         <button
           type="button"
           onClick={() => handleNavigateTab('home')}
-          className={`min-h-[48px] mx-0.5 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
+          className={`min-h-[48px] mx-1 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
             activeTab === 'home'
               ? 'bg-[#DC2626] font-extrabold'
               : 'hover:bg-red-50 font-semibold'
@@ -1206,7 +1161,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigateTab('book')}
-          className={`min-h-[48px] mx-0.5 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
+          className={`min-h-[48px] mx-1 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
             activeTab === 'book'
               ? 'bg-[#DC2626] font-extrabold'
               : 'hover:bg-red-50 font-semibold'
@@ -1221,7 +1176,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigateTab('packages')}
-          className={`min-h-[48px] mx-0.5 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
+          className={`min-h-[48px] mx-1 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
             activeTab === 'packages'
               ? 'bg-[#DC2626] font-extrabold'
               : 'hover:bg-red-50 font-semibold'
@@ -1233,23 +1188,10 @@ export default function App() {
           </span>
         </button>
 
-        <a
-          href={BUSINESS_CONFIG.storeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="min-h-[48px] mx-0.5 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black hover:bg-red-50 font-semibold"
-          title="Visit Online Store"
-        >
-          <ShoppingBag className="w-5 h-5 text-[#DC2626]" />
-          <span className="text-[11px] tracking-tight mt-0.5 whitespace-nowrap text-black font-extrabold">
-            Store
-          </span>
-        </a>
-
         <button
           type="button"
           onClick={() => handleNavigateTab('contact')}
-          className={`min-h-[48px] mx-0.5 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
+          className={`min-h-[48px] mx-1 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
             activeTab === 'contact'
               ? 'bg-[#DC2626] font-extrabold'
               : 'hover:bg-red-50 font-semibold'

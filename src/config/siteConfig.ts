@@ -58,7 +58,6 @@ export const BUSINESS_CONFIG = {
   },
   googleMapsUrl:
     'https://www.google.com/maps/search/?api=1&query=6-Floor+605+TOWER+C+Gardenia+Square+Crossings+Republik+Ghaziabad+Uttar+Pradesh+201016',
-  storeUrl: 'https://store39464.store.link/',
   socialLinks: {
     facebook: 'https://www.facebook.com/',
     instagram: 'https://www.instagram.com/',

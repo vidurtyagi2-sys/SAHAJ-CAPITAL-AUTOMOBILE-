@@ -216,7 +216,7 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
               </span>
             </div>
             <a
-              href="/SCA-SERVICE.apk"
+              href={`${import.meta.env.BASE_URL}SCA-SERVICE.apk`}
               download="SCA-SERVICE.apk"
               className="min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-red-50 border-2 border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
             >
