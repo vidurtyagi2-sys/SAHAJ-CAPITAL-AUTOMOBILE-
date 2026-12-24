@@ -8,11 +8,12 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(({command}) => {
-  const base = command === 'build' ? '/SAHAJ-CAPITAL-AUTOMOBILE/' : '/';
-  return {
-    base,
-    plugins: [
+export default defineConfig(({command}) => ({
+  base: command === 'build' ? '/SAHAJ-CAPITAL-AUTOMOBILE/' : '/',
+  build: {
+    outDir: 'dist',
+  },
+  plugins: [
       react(),
       tailwindcss(),
       VitePWA({
@@ -124,5 +125,4 @@ export default defineConfig(({command}) => {
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
-  };
-});
+}));
