@@ -124,6 +124,7 @@ export const PACKAGE_PRICES: Record<string, number> = {
   'premium-bike-service': 499,
   'royal-bike-service': 599,
   'sports-bike-service': 999,
+  'test-booking-1rs': 1,
 };
 
 export interface ServiceItem {
@@ -514,6 +515,36 @@ export const SERVICE_PACKAGES: ServicePackage[] = [
       'Engine Oil Change (Price Extra)',
       'Oil Filter / Air Filter / Spark Plug Replacement Charges (if replaced)',
       'Major engine dismantling or accidental body work',
+    ],
+  },
+  {
+    id: 'test-booking-1rs',
+    name: '₹1 Test Booking (Live Payment Testing)',
+    ccCategory: 'All Vehicles (Test)',
+    suitableModelsExample: 'Dummy package for live booking & Razorpay payment testing only',
+    price: PACKAGE_PRICES['test-booking-1rs'],
+    image: VISUAL_ASSETS.splendorPlusPackage,
+    estimatedTime: 'Test Only (Instant)',
+    warranty: 'Dummy Test Package',
+    summaryPoints: [
+      'Live Booking Flow Test',
+      'Firebase Real-Time Sync Test',
+      '₹1 Online Payment Test',
+    ],
+    detailedChecklist: [
+      {
+        category: 'Test Booking Verification',
+        items: [
+          'Used only to verify ₹1 live booking & Razorpay payment flow',
+          'No physical vehicle service included in this dummy package',
+        ],
+      },
+    ],
+    whatsIncluded: [
+      'Dummy booking entry for testing live payment & admin panel sync',
+    ],
+    whatsNotIncluded: [
+      'Actual doorstep or workshop bike servicing',
     ],
   },
 ];

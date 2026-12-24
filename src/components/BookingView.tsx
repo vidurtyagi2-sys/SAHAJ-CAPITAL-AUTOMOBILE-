@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   ArrowRight,
   ClipboardList,
-  QrCode,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -37,7 +36,6 @@ import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { CallIcon } from './CallIcon';
 import { CustomerLoginIcon } from './CustomerLoginIcon';
-import { PaymentQRModal } from './PaymentQRModal';
 import { api } from '../config/api';
 
 interface BookingViewProps {
@@ -87,13 +85,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPhone, setLoginPhone] = useState('');
   const [loginError, setLoginError] = useState('');
-
-  // Payment Modal State
-  const [isPayModalOpen, setIsPayModalOpen] = useState(false);
-  const [payModalInfo, setPayModalInfo] = useState<{
-    ref?: string;
-    amount?: number;
-  } | null>(null);
 
   // Service Booking Form State
   const [customerName, setCustomerName] = useState(
@@ -1329,21 +1320,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 </strong>
               </span>
             </label>
-
-            {/* Payment Button right where Terms & Conditions is */}
-            <button
-              type="button"
-              onClick={() => {
-                setPayModalInfo({
-                  amount: selectedPackageObj.price,
-                });
-                setIsPayModalOpen(true);
-              }}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-red-50 border border-[#DC2626] text-black text-xs font-extrabold inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer shadow-2xs whitespace-nowrap"
-            >
-              <QrCode className="w-4 h-4 text-[#DC2626]" />
-              <span>Scan &amp; Pay via QR</span>
-            </button>
           </div>
 
           <button
@@ -1448,39 +1424,17 @@ export const BookingView: React.FC<BookingViewProps> = ({
                   )}
                 </div>
 
-                {/* Address & Pay QR Action */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs">
+                {/* Booking Address */}
+                <div className="pt-1 text-xs">
                   <span className="font-semibold text-neutral-500">
                     Address: {b.address}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPayModalInfo({
-                        ref: b.bookingId,
-                        amount: b.packagePrice,
-                      });
-                      setIsPayModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-red-50 border border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-2xs self-start sm:self-auto"
-                  >
-                    <QrCode className="w-3.5 h-3.5 text-[#DC2626]" />
-                    <span>Pay via QR (₹{b.packagePrice})</span>
-                  </button>
                 </div>
               </div>
             ))}
           </div>
         </div>
       )}
-
-      {/* Payment QR Modal */}
-      <PaymentQRModal
-        isOpen={isPayModalOpen}
-        onClose={() => setIsPayModalOpen(false)}
-        bookingRef={payModalInfo?.ref}
-        amount={payModalInfo?.amount}
-      />
     </div>
   );
 };

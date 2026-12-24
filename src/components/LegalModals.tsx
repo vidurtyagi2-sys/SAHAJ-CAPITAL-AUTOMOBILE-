@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, ShieldCheck, FileText, Phone, Mail, QrCode, Copy, Check } from 'lucide-react';
+import React from 'react';
+import { X, ShieldCheck, FileText, Phone, Mail } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 export type LegalModalType = 'privacy' | 'terms' | null;
@@ -7,27 +7,12 @@ export type LegalModalType = 'privacy' | 'terms' | null;
 interface LegalModalProps {
   type: LegalModalType;
   onClose: () => void;
-  onOpenPaymentQR?: () => void;
 }
 
 export const LegalModal: React.FC<LegalModalProps> = ({
   type,
   onClose,
-  onOpenPaymentQR,
 }) => {
-  const [copiedUpi, setCopiedUpi] = useState(false);
-  const upiId = '9548984717@okbizaxis';
-  const qrImagePath = `${import.meta.env.BASE_URL}assets/aistudio/WhatsApp_Image_2026-10-18_at_6.05.28_PM_387e2141.jpeg`;
-
-  const handleCopyUpi = async () => {
-    try {
-      await navigator.clipboard.writeText(upiId);
-      setCopiedUpi(true);
-      setTimeout(() => setCopiedUpi(false), 2500);
-    } catch {
-      // ignore
-    }
-  };
   if (!type) return null;
 
   return (
@@ -408,62 +393,6 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                     <strong>Invoices:</strong> Customers should retain the invoice or payment confirmation provided for the services and parts purchased.
                   </p>
                 </div>
-
-                {/* Attached UPI Payment Card & Official QR Code */}
-                <div className="mt-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-red-50/90 via-white to-red-50/70 border-2 border-[#DC2626] shadow-sm">
-                  <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-                    <div className="bg-white p-2 sm:p-2.5 rounded-2xl border-2 border-red-300 shadow-xs shrink-0 max-w-[170px]">
-                      <img
-                        src={qrImagePath}
-                        alt="Sahaj Capital Automobile Official UPI QR Code"
-                        className="w-full h-auto rounded-xl object-contain"
-                      />
-                    </div>
-                    <div className="space-y-2.5 flex-1 min-w-0">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-100 border border-[#DC2626] text-[10px] font-extrabold text-black">
-                        <QrCode className="w-3.5 h-3.5 text-[#DC2626]" />
-                        <span>Official Payment QR Code</span>
-                      </div>
-                      <h4 className="text-sm sm:text-base font-extrabold text-black">
-                        Scan &amp; Pay via Any UPI App
-                      </h4>
-                      <p className="text-xs text-neutral-700 font-medium">
-                        GPay · PhonePe · Paytm · BHIM UPI · Instant Confirmation
-                      </p>
-                      
-                      <div className="flex flex-wrap items-center gap-2 pt-1 justify-center sm:justify-start">
-                        <button
-                          type="button"
-                          onClick={handleCopyUpi}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-neutral-50 border border-neutral-300 font-bold text-xs text-black inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                        >
-                          {copiedUpi ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-black" />
-                              <span className="text-black font-extrabold">Copied: {upiId}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5 text-[#DC2626]" />
-                              <span>Copy UPI ID: <strong>{upiId}</strong></span>
-                            </>
-                          )}
-                        </button>
-
-                        {onOpenPaymentQR && (
-                          <button
-                            type="button"
-                            onClick={onOpenPaymentQR}
-                            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                            <span>Enlarge QR Code</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
               </section>
 
               {/* 5. Cancellations and Rescheduling */}
@@ -623,16 +552,6 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             Sahaj Capital Automobile · Ghaziabad &amp; Noida
           </p>
           <div className="flex items-center gap-2">
-            {type === 'terms' && onOpenPaymentQR && (
-              <button
-                type="button"
-                onClick={onOpenPaymentQR}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
-              >
-                <QrCode className="w-3.5 h-3.5 text-[#DC2626]" />
-                <span>Scan &amp; Pay via UPI QR</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}

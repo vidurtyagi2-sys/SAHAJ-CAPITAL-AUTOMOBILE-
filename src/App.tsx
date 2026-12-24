@@ -17,7 +17,6 @@ import {
   Mail,
   LogOut,
   ArrowUp,
-  QrCode,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -42,7 +41,6 @@ import {
   FacebookIcon,
   InstagramIcon,
   YouTubeIcon,
-  LinkedInIcon,
 } from './components/SocialMediaIcons';
 import { HomeView } from './components/HomeView';
 import { BookingView } from './components/BookingView';
@@ -51,7 +49,6 @@ import { ContactView } from './components/ContactView';
 import { ServiceChecklistModal } from './components/ServiceChecklistModal';
 import { AdminPortalView } from './components/AdminPortalView';
 import { LegalModal, LegalModalType } from './components/LegalModals';
-import { PaymentQRModal } from './components/PaymentQRModal';
 import { playNotificationChime } from './components/AdminPushNotificationSystem';
 import { api } from './config/api';
 
@@ -66,7 +63,6 @@ const PUSH_NOTIFICATIONS_STORAGE_KEY = 'sca_admin_push_notifications_v1';
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [legalModalType, setLegalModalType] = useState<LegalModalType>(null);
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState<boolean>(false);
 
   const [socialLinks, setSocialLinks] = useState<SocialLinks>(() => {
     try {
@@ -1077,27 +1073,19 @@ export default function App() {
                 >
                   Terms &amp; Conditions
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPaymentModalOpen(true)}
-                  className="px-2.5 py-1 rounded-lg bg-[#DC2626] hover:bg-red-700 border border-red-800 text-[11px] font-bold text-white transition-all cursor-pointer shadow-2xs inline-flex items-center gap-1"
-                >
-                  <QrCode className="w-3.5 h-3.5 text-white" />
-                  <span>Payment (QR)</span>
-                </button>
               </div>
             </div>
 
-            {/* 4 Social Links in a clean uniform 2x2 mobile / 4-col desktop grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {/* 3 Social Links in a clean uniform 3-col grid */}
+            <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
               <a
                 href={socialLinks.facebook || 'https://www.facebook.com/'}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Follow us on Facebook"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-2 transition-all shadow-2xs"
+                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
               >
-                <FacebookIcon className="w-5 h-5 shrink-0" />
+                <FacebookIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 <span>Facebook</span>
               </a>
 
@@ -1106,9 +1094,9 @@ export default function App() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Follow us on Instagram"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-2 transition-all shadow-2xs"
+                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
               >
-                <InstagramIcon className="w-5 h-5 shrink-0" />
+                <InstagramIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 <span>Instagram</span>
               </a>
 
@@ -1117,21 +1105,10 @@ export default function App() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Subscribe on YouTube"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-2 transition-all shadow-2xs"
+                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
               >
-                <YouTubeIcon className="w-5 h-5 shrink-0" />
+                <YouTubeIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 <span>YouTube</span>
-              </a>
-
-              <a
-                href={socialLinks.linkedin || 'https://www.linkedin.com/'}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Connect on LinkedIn"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-2 transition-all shadow-2xs"
-              >
-                <LinkedInIcon className="w-5 h-5 shrink-0" />
-                <span>LinkedIn</span>
               </a>
             </div>
           </div>
@@ -1211,7 +1188,21 @@ export default function App() {
         onBookPackage={handleSelectPackageForBooking}
       />
 
-      {/* FLOATING ACTION DOCK: BLINKING WHATSAPP, BLINKING CALL, & RED SCROLL-TO-TOP ARROW */}
+      {/* FLOATING SCROLL-TO-TOP RED ARROW BUTTON (LEFT SIDE) */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={handleScrollToTop}
+          aria-label="Scroll to top"
+          title="Page ke upar jayein"
+          className="fixed bottom-20 md:bottom-8 left-4 sm:left-6 z-40 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#DC2626] hover:bg-red-700 active:scale-90 text-white shadow-xl border-2 border-white flex items-center justify-center transition-all cursor-pointer group select-none"
+        >
+          <ArrowUp className="w-5 h-5 sm:w-6 sm:h-6 text-white stroke-[2.5] group-hover:-translate-y-0.5 transition-transform" />
+          <span className="sr-only">Scroll to top</span>
+        </button>
+      )}
+
+      {/* FLOATING ACTION DOCK: BLINKING WHATSAPP & BLINKING CALL (RIGHT SIDE) */}
       <aside
         aria-label="Quick contact and navigation"
         className="fixed bottom-20 md:bottom-8 right-4 sm:right-6 z-40 flex flex-col items-center gap-3 select-none"
@@ -1245,33 +1236,12 @@ export default function App() {
           <span className="absolute -inset-0.5 rounded-full bg-[#DC2626] opacity-50 animate-pulse pointer-events-none" />
           <PhoneCall className="w-5 h-5 sm:w-6 sm:h-6 text-white relative z-10 animate-bounce drop-shadow-xs" />
         </a>
-
-        {/* Floating Scroll-to-Top Red Arrow Button (Side Me Teer Ka Button) */}
-        {showScrollTop && (
-          <button
-            type="button"
-            onClick={handleScrollToTop}
-            aria-label="Scroll to top"
-            title="Page ke upar jayein"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#DC2626] hover:bg-red-700 active:scale-90 text-white shadow-xl border-2 border-white flex items-center justify-center transition-all cursor-pointer group"
-          >
-            <ArrowUp className="w-5 h-5 sm:w-6 sm:h-6 text-white stroke-[2.5] group-hover:-translate-y-0.5 transition-transform" />
-            <span className="sr-only">Scroll to top</span>
-          </button>
-        )}
       </aside>
 
       {/* LEGAL MODALS (Privacy Policy & Terms and Conditions) */}
       <LegalModal
         type={legalModalType}
         onClose={() => setLegalModalType(null)}
-        onOpenPaymentQR={() => setIsPaymentModalOpen(true)}
-      />
-
-      {/* ONLINE PAYMENT QR CODE MODAL */}
-      <PaymentQRModal
-        isOpen={isPaymentModalOpen}
-        onClose={() => setIsPaymentModalOpen(false)}
       />
       </div>
     </div>
