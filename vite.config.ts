@@ -2,8 +2,11 @@ import fs from 'fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({command}) => {
   const base = command === 'build' ? '/SAHAJ-CAPITAL-AUTOMOBILE/' : '/';
@@ -100,7 +103,7 @@ export default defineConfig(({command}) => {
       {
         name: 'copy-404-html',
         closeBundle() {
-          const distDir = path.resolve(__dirname, 'dist');
+          const distDir = path.resolve(rootDir, 'dist');
           const indexHtml = path.join(distDir, 'index.html');
           const notFoundHtml = path.join(distDir, '404.html');
           if (fs.existsSync(indexHtml)) {
@@ -111,7 +114,7 @@ export default defineConfig(({command}) => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {
