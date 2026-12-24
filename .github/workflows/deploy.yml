@@ -32,6 +32,9 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Verify dist output
+        run: ls -la dist && ls -la dist/assets && cat dist/index.html
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
