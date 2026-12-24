@@ -635,6 +635,7 @@ export type BookingStatus =
   | 'New'
   | 'Confirmed'
   | 'Assigned'
+  | 'Mechanic Assigned'
   | 'In Progress'
   | 'Completed'
   | 'Cancelled';
@@ -642,6 +643,7 @@ export type BookingStatus =
 export const BOOKING_STATUS_OPTIONS: BookingStatus[] = [
   'New',
   'Confirmed',
+  'Mechanic Assigned',
   'Assigned',
   'In Progress',
   'Completed',
@@ -669,6 +671,7 @@ export interface CustomerAccount {
   name: string;
   email: string;
   phoneNumber?: string;
+  address?: string;
   loggedInAt: string;
 }
 
@@ -712,6 +715,14 @@ export const INITIAL_MECHANICS: MechanicRecord[] = [
   },
 ];
 
+export interface AssignedMechanic {
+  name: string;
+  phone: string;
+  experience?: string;
+  note?: string;
+  assignedAt: string;
+}
+
 export interface BookingRecord {
   bookingId: string;
   customerId?: string;
@@ -732,6 +743,10 @@ export interface BookingRecord {
   specialRequest: string;
   status: BookingStatus;
   createdDate: string;
+  paymentId?: string;
+  orderId?: string;
+  paymentStatus?: 'Paid' | 'Pending';
+  assignedMechanic?: AssignedMechanic;
   assignedMechanicId?: string;
   assignedMechanicName?: string;
   assignedMechanicPhone?: string;

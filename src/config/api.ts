@@ -1,4 +1,5 @@
 import {
+  AssignedMechanic,
   BookingRecord,
   BookingPushAlert,
   BookingStatus,
@@ -19,7 +20,20 @@ import {
   onValue,
   Unsubscribe,
 } from 'firebase/database';
-import { doc, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(
+  /\/+$/,
+  ''
+);
 
 const STORAGE_KEY = 'sahaj_capital_automobile_bookings_v1';
 const PUSH_NOTIFICATIONS_KEY = 'sca_admin_push_notifications_v1';
@@ -296,12 +310,12 @@ export const api = {
     return getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
   },
 
-  // Create real service booking directly in Firebase Realtime Database under `bookings/{bookingId}`
+  // Create real service booking directly in Firebase RTDB + Firestore under `bookings/{bookingId}`
   async createBooking(
     booking: Partial<BookingRecord>
   ): Promise<{ success: boolean; booking: BookingRecord; notification: BookingPushAlert }> {
     const randomRef = Math.floor(10000 + Math.random() * 90000);
-    const bookingId = booking.bookingId || `SCA-${randomRef}`;
+    const bookingId = booking.bookingId || `SRV-${Date.now()}`;
     const createdDate = new Date().toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
@@ -323,13 +337,17 @@ export const api = {
       service: booking.service || 'General Service',
       packageId: booking.packageId || 'basic-bike-service',
       packageName: booking.packageName || 'Service Package',
-      packagePrice: Number(booking.packagePrice) || 299,
+      packagePrice: Number(booking.packagePrice) || 0,
       date: booking.date || new Date().toISOString().split('T')[0],
       time: booking.time || '9 AM - 11 AM',
       address: booking.address || '',
       specialRequest: booking.specialRequest || 'None',
-      status: 'New',
+      status: booking.status || 'Confirmed',
       createdDate,
+      paymentId: booking.paymentId,
+      orderId: booking.orderId,
+      paymentStatus: booking.paymentStatus || (booking.paymentId ? 'Paid' : 'Pending'),
+      assignedMechanic: booking.assignedMechanic,
     };
 
     const alertId = `alert-${Date.now()}-${randomRef}`;
@@ -685,5 +703,288 @@ export const api = {
         console.warn('Realtime mechanics listener error:', error);
       }
     );
+  },
+
+  // Standalone Render Backend API calls (uses VITE_API_BASE_URL)
+  async createServiceOrder(payload: {
+    amount: number;
+    currency?: string;
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    bikeModel: string;
+    serviceName: string;
+    slotDate: string;
+    slotTime: string;
+  }): Promise<{
+    orderId: string;
+    amount: number;
+    currency: string;
+    keyId: string;
+    receipt?: string;
+  }> {
+    const res = await fetch(`${API_BASE_URL}/api/service/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.orderId || !data?.keyId) {
+      throw new Error(data?.error || 'Could not create Razorpay order.');
+    }
+    return data;
+  },
+
+  async verifyServicePaymentAndNotify(payload: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+    bookingRef: string;
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    bikeModel: string;
+    registrationNumber?: string;
+    serviceName: string;
+    packagePrice: number;
+    slotDate: string;
+    slotTime: string;
+    address: string;
+  }): Promise<{
+    success: boolean;
+    verified: boolean;
+    bookingRef: string;
+    smsSent: boolean;
+  }> {
+    const res = await fetch(`${API_BASE_URL}/api/service/verify-and-notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.verified) {
+      throw new Error(data?.error || 'Payment signature verification failed.');
+    }
+    return data;
+  },
+
+  // Save full assignedMechanic object in Firestore + RTDB and mark status as "Mechanic Assigned"
+  async assignMechanicDetails(
+    bookingId: string,
+    mechanic: AssignedMechanic
+  ): Promise<boolean> {
+    const cleanedMechanic: AssignedMechanic = cleanForFirebase({
+      name: mechanic.name.trim(),
+      phone: mechanic.phone.replace(/\D/g, '').slice(-10) || mechanic.phone.trim(),
+      experience: mechanic.experience?.trim() || undefined,
+      note: mechanic.note?.trim() || undefined,
+      assignedAt: mechanic.assignedAt || new Date().toISOString(),
+    });
+
+    const patch = {
+      assignedMechanic: cleanedMechanic,
+      assignedMechanicName: cleanedMechanic.name,
+      assignedMechanicPhone: cleanedMechanic.phone,
+      status: 'Mechanic Assigned' as BookingStatus,
+    };
+
+    try {
+      if (db && bookingId) {
+        await setDoc(doc(db, 'bookings', bookingId), patch, { merge: true });
+      }
+    } catch (err) {
+      console.warn('Firestore assignMechanicDetails error:', err);
+    }
+
+    try {
+      if (rtdb && bookingId) {
+        await update(ref(rtdb, `bookings/${bookingId}`), patch);
+      }
+    } catch (err) {
+      console.warn('RTDB assignMechanicDetails error:', err);
+    }
+
+    const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
+    setLocalItem(
+      STORAGE_KEY,
+      current.map((b) => (b.bookingId === bookingId ? { ...b, ...patch } : b))
+    );
+
+    const notifs = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
+    setLocalItem(
+      PUSH_NOTIFICATIONS_KEY,
+      notifs.map((n) =>
+        n.bookingId === bookingId
+          ? { ...n, assignedMechanicName: cleanedMechanic.name }
+          : n
+      )
+    );
+
+    return true;
+  },
+
+  // Save/load customer profile (no raw passwords!) in Firestore
+  async saveCustomerProfile(profile: CustomerAccount): Promise<void> {
+    const docId = profile.id || profile.email.trim().toLowerCase();
+    const sanitized = cleanForFirebase({
+      id: profile.id,
+      name: profile.name,
+      email: profile.email.trim().toLowerCase(),
+      phoneNumber: profile.phoneNumber || undefined,
+      address: profile.address || undefined,
+      loggedInAt: profile.loggedInAt,
+    });
+    try {
+      if (db && docId) {
+        await setDoc(doc(db, 'customers', docId), sanitized, { merge: true });
+      }
+    } catch {
+      // Safe fallback
+    }
+    try {
+      if (rtdb && docId) {
+        await set(ref(rtdb, `customers/${docId}`), sanitized);
+      }
+    } catch {
+      // Safe fallback
+    }
+  },
+
+  async getCustomerProfile(uid: string): Promise<Partial<CustomerAccount> | null> {
+    try {
+      if (db && uid) {
+        const snap = await getDoc(doc(db, 'customers', uid));
+        if (snap.exists()) {
+          return snap.data() as Partial<CustomerAccount>;
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+    return null;
+  },
+
+  // Guest booking lookup by Booking ID (SRV-...) + Mobile Number
+  async findBookingByIdAndPhone(
+    bookingId: string,
+    phone: string
+  ): Promise<BookingRecord | null> {
+    const cleanId = bookingId.trim();
+    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+    if (!cleanId || cleanPhone.length !== 10) return null;
+
+    const matches = (b: BookingRecord | null | undefined) => {
+      if (!b) return false;
+      const bPhone = String(b.phoneNumber || '').replace(/\D/g, '').slice(-10);
+      return (
+        b.bookingId?.toUpperCase() === cleanId.toUpperCase() && bPhone === cleanPhone
+      );
+    };
+
+    try {
+      if (db) {
+        const snap = await getDoc(doc(db, 'bookings', cleanId));
+        if (snap.exists()) {
+          const data = snap.data() as BookingRecord;
+          if (matches(data)) return data;
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore lookup error:', err);
+    }
+
+    try {
+      if (rtdb) {
+        const snap = await get(ref(rtdb, `bookings/${cleanId}`));
+        if (snap.exists()) {
+          const data = snap.val() as BookingRecord;
+          if (matches(data)) return data;
+        }
+      }
+    } catch (err) {
+      console.warn('RTDB lookup error:', err);
+    }
+
+    const local = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
+    return local.find((b) => matches(b)) || null;
+  },
+
+  // Real-time Firestore onSnapshot listener for a single Booking ID (My Bookings / Track Booking)
+  subscribeBookingById(
+    bookingId: string,
+    callback: (booking: BookingRecord | null) => void
+  ): () => void {
+    const cleanId = bookingId.trim();
+    if (!cleanId) return () => {};
+
+    const unsubs: Array<() => void> = [];
+
+    if (db) {
+      try {
+        const unsubFs = onSnapshot(
+          doc(db, 'bookings', cleanId),
+          (snap) => {
+            if (snap.exists()) {
+              callback(snap.data() as BookingRecord);
+            }
+          },
+          (err) => {
+            console.warn('Firestore booking onSnapshot error:', err);
+          }
+        );
+        unsubs.push(unsubFs);
+      } catch {
+        // Fallback to RTDB below
+      }
+    }
+
+    if (rtdb) {
+      try {
+        const unsubRtdb = onValue(ref(rtdb, `bookings/${cleanId}`), (snap) => {
+          if (snap.exists()) {
+            callback(snap.val() as BookingRecord);
+          }
+        });
+        unsubs.push(unsubRtdb);
+      } catch {
+        // Ignore
+      }
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  },
+
+  // Real-time Firestore onSnapshot listener for logged-in customer's bookings by email
+  subscribeCustomerBookingsFirestore(
+    email: string,
+    callback: (bookings: BookingRecord[]) => void
+  ): () => void {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!db || !cleanEmail) return () => {};
+
+    try {
+      const q = query(
+        collection(db, 'bookings'),
+        where('customerEmail', '==', cleanEmail)
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          const list: BookingRecord[] = [];
+          snap.forEach((d) => {
+            list.push(d.data() as BookingRecord);
+          });
+          list.sort((a, b) => (b.bookingId || '').localeCompare(a.bookingId || ''));
+          callback(list);
+        },
+        (err) => {
+          console.warn('Firestore customer bookings onSnapshot error:', err);
+        }
+      );
+    } catch {
+      return () => {};
+    }
   },
 };

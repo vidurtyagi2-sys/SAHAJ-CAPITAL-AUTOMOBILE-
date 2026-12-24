@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   CheckCircle2,
-  PhoneCall,
-  MessageCircle,
   Home,
   AlertCircle,
   Calendar,
@@ -10,16 +8,16 @@ import {
   MapPin,
   Car,
   User,
-  Phone,
   Wrench,
   FileText,
-  Sparkles,
   Search,
   Mail,
   LogOut,
   ShieldCheck,
-  ArrowRight,
-  ClipboardList,
+  Loader2,
+  CreditCard,
+  Compass,
+  UserCheck,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -36,23 +34,85 @@ import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { CallIcon } from './CallIcon';
 import { CustomerLoginIcon } from './CustomerLoginIcon';
-import { api } from '../config/api';
+import { CustomerAuthModal } from './CustomerAuthModal';
+import { api, API_BASE_URL } from '../config/api';
+
+interface RazorpayResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  prefill?: {
+    name?: string;
+    email?: string;
+    contact?: string;
+  };
+  notes?: Record<string, string>;
+  theme?: { color?: string };
+  handler: (response: RazorpayResponse) => void;
+  modal?: { ondismiss?: () => void };
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: RazorpayOptions) => {
+      open: () => void;
+      on: (event: string, cb: (res: any) => void) => void;
+    };
+  }
+}
+
+const loadRazorpayScript = (): Promise<boolean> => {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
 
 interface BookingViewProps {
   customerAccount: CustomerAccount | null;
   onCustomerLogin: (account: CustomerAccount) => void;
   onCustomerLogout: () => void;
-  customerBookings?: BookingRecord[];
   initialServiceType?: string;
   initialPackageId?: string;
   initialSpecialOfferApplied?: boolean;
-  onCreateBooking: (booking: BookingRecord) => void;
+  onCreateBooking: (booking: BookingRecord) => Promise<void> | void;
   onBackToHome: () => void;
+  onTrackBooking: (bookingId: string, phoneNumber: string) => void;
   onOpenChecklistById: (packageId: string) => void;
 }
 
 interface FormErrors {
   customerName?: string;
+  customerEmail?: string;
   phoneNumber?: string;
   vehicleType?: string;
   brand?: string;
@@ -69,26 +129,24 @@ export const BookingView: React.FC<BookingViewProps> = ({
   customerAccount,
   onCustomerLogin,
   onCustomerLogout,
-  customerBookings = [],
   initialServiceType = 'General Service',
   initialPackageId = 'basic-bike-service',
   initialSpecialOfferApplied = false,
   onCreateBooking,
   onBackToHome,
+  onTrackBooking,
   onOpenChecklistById,
 }) => {
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
-  // Customer Email Login / Sign Up Form State
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
-  const [loginName, setLoginName] = useState('');
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPhone, setLoginPhone] = useState('');
-  const [loginError, setLoginError] = useState('');
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
-  // Service Booking Form State
+  // Guest-friendly Service Booking Form State
   const [customerName, setCustomerName] = useState(
     customerAccount?.name || ''
+  );
+  const [customerEmail, setCustomerEmail] = useState(
+    customerAccount?.email || ''
   );
   const [phoneNumber, setPhoneNumber] = useState(
     customerAccount?.phoneNumber || ''
@@ -102,7 +160,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [packageId, setPackageId] = useState<string>(initialPackageId);
   const [date, setDate] = useState<string>(todayStr);
   const [time, setTime] = useState<string>('9 AM - 11 AM');
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(customerAccount?.address || '');
   const [specialRequest, setSpecialRequest] = useState(
     initialSpecialOfferApplied
       ? `Applied Promo Code: ${BUSINESS_CONFIG.specialOffer.code} (Flat ₹100 OFF + Free 20-Point Check)`
@@ -110,21 +168,45 @@ export const BookingView: React.FC<BookingViewProps> = ({
   );
 
   const [errors, setErrors] = useState<FormErrors>({});
+  const [paymentError, setPaymentError] = useState('');
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [paymentStatusText, setPaymentStatusText] = useState('');
   const [agreedToTermsInForm, setAgreedToTermsInForm] = useState(false);
   const [confirmedBooking, setConfirmedBooking] =
     useState<BookingRecord | null>(null);
+  const [smsSentFlag, setSmsSentFlag] = useState<boolean | null>(null);
 
-  // Sync logged-in customer details into booking form automatically
+  // Auto-fill logged-in customer details into booking form
   useEffect(() => {
     if (customerAccount) {
-      if (!customerName.trim() && customerAccount.name) {
+      if (customerAccount.name && !customerName.trim()) {
         setCustomerName(customerAccount.name);
       }
-      if (!phoneNumber.trim() && customerAccount.phoneNumber) {
+      if (customerAccount.email && !customerEmail.trim()) {
+        setCustomerEmail(customerAccount.email);
+      }
+      if (customerAccount.phoneNumber && !phoneNumber.trim()) {
         setPhoneNumber(customerAccount.phoneNumber);
+      }
+      if (customerAccount.address && !address.trim()) {
+        setAddress(customerAccount.address);
       }
     }
   }, [customerAccount]);
+
+  // Listen live for assigned mechanic updates while viewing the Confirmation Slip
+  useEffect(() => {
+    if (!confirmedBooking?.bookingId) return;
+    const unsub = api.subscribeBookingById(
+      confirmedBooking.bookingId,
+      (fresh) => {
+        if (fresh) {
+          setConfirmedBooking((prev) => (prev ? { ...prev, ...fresh } : fresh));
+        }
+      }
+    );
+    return () => unsub();
+  }, [confirmedBooking?.bookingId]);
 
   useEffect(() => {
     if (initialServiceType) {
@@ -151,78 +233,13 @@ export const BookingView: React.FC<BookingViewProps> = ({
     }
   }, [initialSpecialOfferApplied]);
 
-  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
-
-  const handleCustomerLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-
-    const trimmedEmail = loginEmail.trim().toLowerCase();
-    const trimmedName = loginName.trim();
-    const cleanedPhone = loginPhone.replace(/\D/g, '');
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
-      setLoginError(
-        'Please enter a valid Email Id (e.g. yourname@gmail.com) to continue.'
-      );
-      return;
-    }
-
-    if (authMode === 'signup' && (!trimmedName || trimmedName.length < 2)) {
-      setLoginError('Please enter your Full Name to sign up.');
-      return;
-    }
-
-    if (cleanedPhone && !/^[6-9]\d{9}$/.test(cleanedPhone)) {
-      setLoginError('Please enter a valid 10-digit Mobile Number.');
-      return;
-    }
-
-    setIsSubmittingAuth(true);
-
-    // Derive a clean display name if logging in directly with Email Id
-    const derivedName =
-      trimmedName ||
-      trimmedEmail
-        .split('@')[0]
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-
-    try {
-      const res = await api.customerAuth(
-        derivedName,
-        trimmedEmail,
-        cleanedPhone || undefined
-      );
-
-      const officialCustomer: CustomerAccount = res?.customer || {
-        id: `SCA-CUST-${Math.floor(1000 + Math.random() * 9000)}`,
-        name: derivedName,
-        email: trimmedEmail,
-        phoneNumber: cleanedPhone || undefined,
-        loggedInAt: new Date().toLocaleString('en-IN'),
-      };
-
-      if (!customerName.trim() && officialCustomer.name) {
-        setCustomerName(officialCustomer.name);
-      }
-      if (officialCustomer.phoneNumber) {
-        setPhoneNumber(officialCustomer.phoneNumber);
-      }
-      onCustomerLogin(officialCustomer);
-    } catch {
-      const fallbackAccount: CustomerAccount = {
-        id: `SCA-CUST-${Math.floor(1000 + Math.random() * 9000)}`,
-        name: derivedName,
-        email: trimmedEmail,
-        phoneNumber: cleanedPhone || undefined,
-        loggedInAt: new Date().toLocaleString('en-IN'),
-      };
-      onCustomerLogin(fallbackAccount);
-    } finally {
-      setIsSubmittingAuth(false);
-    }
+  const handleAuthSuccess = (account: CustomerAccount) => {
+    onCustomerLogin(account);
+    if (account.name) setCustomerName(account.name);
+    if (account.email) setCustomerEmail(account.email);
+    if (account.phoneNumber) setPhoneNumber(account.phoneNumber);
+    if (account.address) setAddress(account.address);
+    setErrors({});
   };
 
   const handleBrandChange = (newBrand: string) => {
@@ -264,23 +281,17 @@ export const BookingView: React.FC<BookingViewProps> = ({
     );
   }, [packageId]);
 
-  const myBookings = useMemo(() => {
-    if (!customerAccount) return [];
-    return customerBookings.filter((b) => {
-      const matchEmail =
-        b.customerEmail &&
-        b.customerEmail.toLowerCase() === customerAccount.email.toLowerCase();
-      const matchId =
-        b.customerId && customerAccount.id && b.customerId === customerAccount.id;
-      return matchEmail || matchId;
-    });
-  }, [customerBookings, customerAccount]);
-
   const validateForm = (): boolean => {
     const newErrors: FormErrors = {};
 
     if (!customerName.trim() || customerName.trim().length < 2) {
       newErrors.customerName = 'Please enter your full name';
+    }
+
+    const cleanEmail = customerEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      newErrors.customerEmail =
+        'Please enter a valid email address for your booking confirmation slip';
     }
 
     const cleanedPhone = phoneNumber
@@ -305,7 +316,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
     if (!registrationNumber.trim() || registrationNumber.trim().length < 4) {
       newErrors.registrationNumber =
-        'Please enter your vehicle registration number (e.g., DL 10 SC 4821)';
+        'Please enter your vehicle registration number (e.g., UP 14 AB 1234)';
     }
 
     if (!service) {
@@ -326,400 +337,401 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
     if (!address.trim() || address.trim().length < 5) {
       newErrors.address =
-        'Please enter your city or complete doorstep service address';
+        'Please enter your complete doorstep service address';
     }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmitAndPay = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerAccount) {
+    setPaymentError('');
+
+    if (!validateForm()) {
       return;
     }
-    if (!validateForm()) {
+
+    if (!agreedToTermsInForm) {
+      setPaymentError('Please accept the Terms & Conditions to proceed.');
       return;
     }
 
     const cleanedPhone = phoneNumber
       .replace(/[\s\-()]/g, '')
       .replace(/^(\+91|91|0)/, '');
-    const randomRef = Math.floor(10000 + Math.random() * 90000);
-    const bookingId = `SCA-${randomRef}`;
+    const cleanEmail = customerEmail.trim().toLowerCase();
+    const bikeModelLabel = `${brand} ${model.trim()}`;
+    const serviceNameLabel = `${selectedPackageObj.name} (${selectedPackageObj.ccCategory})`;
 
-    const newBooking: BookingRecord = {
-      bookingId,
-      customerId: customerAccount.id || undefined,
-      customerName: customerName.trim(),
-      customerEmail: customerAccount.email,
-      phoneNumber: cleanedPhone,
-      vehicleType,
-      brand,
-      model: model.trim(),
-      registrationNumber: registrationNumber.trim().toUpperCase(),
-      service,
-      packageId: selectedPackageObj.id,
-      packageName: `${selectedPackageObj.name} (${selectedPackageObj.ccCategory})`,
-      packagePrice: selectedPackageObj.price,
-      date,
-      time,
-      address: address.trim(),
-      specialRequest: specialRequest.trim() || 'None',
-      status: 'New',
-      createdDate: new Date().toLocaleString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
+    setIsProcessingPayment(true);
+    setPaymentStatusText('Loading secure Razorpay checkout...');
 
-    onCreateBooking(newBooking);
-    setConfirmedBooking(newBooking);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const sdkLoaded = await loadRazorpayScript();
+      if (!sdkLoaded || !window.Razorpay) {
+        throw new Error(
+          'Could not load Razorpay Checkout. Please check your internet connection and try again.'
+        );
+      }
+
+      if (!API_BASE_URL) {
+        // Still attempt relative /api/service/create-order in case same-origin proxy is configured
+        console.warn(
+          'VITE_API_BASE_URL is not set; attempting same-origin /api/service/create-order'
+        );
+      }
+
+      setPaymentStatusText('Creating your secure service order...');
+      const order = await api.createServiceOrder({
+        amount: selectedPackageObj.price,
+        currency: 'INR',
+        customerName: customerName.trim(),
+        customerEmail: cleanEmail,
+        customerPhone: cleanedPhone,
+        bikeModel: bikeModelLabel,
+        serviceName: serviceNameLabel,
+        slotDate: date,
+        slotTime: time,
+      });
+
+      const bookingRef = order.receipt || `SRV-${Date.now()}`;
+
+      setPaymentStatusText('Waiting for payment completion...');
+
+      await new Promise<void>((resolve, reject) => {
+        const options: RazorpayOptions = {
+          key: order.keyId,
+          amount: order.amount,
+          currency: order.currency,
+          name: BUSINESS_CONFIG.name,
+          description: `${service} — ${selectedPackageObj.name}`,
+          order_id: order.orderId,
+          prefill: {
+            name: customerName.trim(),
+            email: cleanEmail,
+            contact: `+91${cleanedPhone}`,
+          },
+          notes: {
+            bookingRef,
+            bikeModel: bikeModelLabel,
+            serviceName: serviceNameLabel,
+            slotDate: date,
+            slotTime: time,
+          },
+          theme: { color: '#DC2626' },
+          handler: async (response: RazorpayResponse) => {
+            try {
+              setPaymentStatusText('Verifying payment & sending confirmation...');
+              const verifyRes = await api.verifyServicePaymentAndNotify({
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+                bookingRef,
+                customerName: customerName.trim(),
+                customerEmail: cleanEmail,
+                customerPhone: cleanedPhone,
+                bikeModel: bikeModelLabel,
+                registrationNumber: registrationNumber.trim().toUpperCase(),
+                serviceName: serviceNameLabel,
+                packagePrice: selectedPackageObj.price,
+                slotDate: date,
+                slotTime: time,
+                address: address.trim(),
+              });
+
+              const finalBookingId = verifyRes.bookingRef || bookingRef;
+              setSmsSentFlag(Boolean(verifyRes.smsSent));
+
+              const newBooking: BookingRecord = {
+                bookingId: finalBookingId,
+                customerId: customerAccount?.id || undefined,
+                customerName: customerName.trim(),
+                customerEmail: cleanEmail,
+                phoneNumber: cleanedPhone,
+                vehicleType,
+                brand,
+                model: model.trim(),
+                registrationNumber: registrationNumber.trim().toUpperCase(),
+                service,
+                packageId: selectedPackageObj.id,
+                packageName: serviceNameLabel,
+                packagePrice: selectedPackageObj.price,
+                date,
+                time,
+                address: address.trim(),
+                specialRequest: specialRequest.trim() || 'None',
+                status: 'Confirmed',
+                paymentId: response.razorpay_payment_id,
+                orderId: response.razorpay_order_id,
+                paymentStatus: 'Paid',
+                createdDate: new Date().toLocaleString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+              };
+
+              await onCreateBooking(newBooking);
+
+              // Update logged-in customer profile for future auto-fill (no passwords!)
+              if (customerAccount?.id) {
+                const updatedProfile: CustomerAccount = {
+                  ...customerAccount,
+                  name: customerName.trim(),
+                  phoneNumber: cleanedPhone,
+                  address: address.trim(),
+                };
+                onCustomerLogin(updatedProfile);
+                api.saveCustomerProfile(updatedProfile).catch(() => {});
+              }
+
+              setConfirmedBooking(newBooking);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              resolve();
+            } catch (err: any) {
+              reject(err);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              reject(new Error('Payment was cancelled before completion.'));
+            },
+          },
+        };
+
+        const rzp = new window.Razorpay!(options);
+        rzp.on('payment.failed', (failureRes: any) => {
+          const msg =
+            failureRes?.error?.description ||
+            'Payment failed. No booking was created.';
+          reject(new Error(msg));
+        });
+        rzp.open();
+      });
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        'Unable to connect to the payment server. Please try again.';
+      setPaymentError(
+        msg.includes('Failed to fetch')
+          ? 'Payment server is currently unreachable. Please check that your Render backend is live and VITE_API_BASE_URL is configured.'
+          : msg
+      );
+    } finally {
+      setIsProcessingPayment(false);
+      setPaymentStatusText('');
+    }
   };
 
   // ==========================================================================
-  // STEP 1 GATE: MANDATORY CUSTOMER EMAIL LOGIN BEFORE SERVICE BOOKING
-  // Matches the user's reference screenshot with official logo on top
-  // ==========================================================================
-  if (!customerAccount) {
-    return (
-      <div className="min-h-[76vh] flex flex-col items-center justify-center py-10 px-4 text-black">
-        <div className="w-full max-w-md mx-auto flex flex-col items-center text-center">
-          {/* Official SAHAJ CAPITAL AUTOMOBILE Logo at the top */}
-          <div className="mb-7">
-            <BrandLogo variant="card" showTagline={false} />
-          </div>
-
-          {/* Heading & Subheading */}
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight">
-            {authMode === 'login' ? 'Welcome Back' : 'Create Account'}
-          </h1>
-          <p className="text-sm sm:text-base font-medium text-neutral-500 mt-2 mb-8">
-            {authMode === 'login'
-              ? 'Login to your account'
-              : 'Sign up with your Email Id to book service'}
-          </p>
-
-          {loginError && (
-            <div
-              role="alert"
-              className="w-full mb-5 p-3.5 rounded-2xl bg-red-50 border border-[#DC2626] text-xs font-bold text-black flex items-start gap-2.5 text-left"
-            >
-              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-              <span>{loginError}</span>
-            </div>
-          )}
-
-          <form
-            onSubmit={handleCustomerLoginSubmit}
-            className="w-full space-y-5"
-          >
-            {authMode === 'signup' && (
-              <div className="relative flex items-center w-full">
-                <div className="w-11 h-11 rounded-full bg-white shadow-xs border border-neutral-100 flex items-center justify-center absolute left-3 pointer-events-none">
-                  <User className="w-5 h-5 text-neutral-500" />
-                </div>
-                <input
-                  id="customerLoginName"
-                  type="text"
-                  required
-                  value={loginName}
-                  onChange={(e) => {
-                    setLoginName(e.target.value);
-                    if (loginError) setLoginError('');
-                  }}
-                  placeholder="Full Name"
-                  aria-label="Full Name"
-                  className="w-full h-16 pl-18 pr-6 rounded-3xl border border-neutral-300 bg-white/90 focus:bg-white text-base text-black font-medium placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626] transition-all"
-                />
-              </div>
-            )}
-
-            {/* Email Id Input matching screenshot with CustomerLoginIcon */}
-            <div className="relative flex items-center w-full">
-              <div className="w-11 h-11 rounded-full bg-white shadow-xs border border-neutral-100 flex items-center justify-center absolute left-3 pointer-events-none">
-                <CustomerLoginIcon className="w-5 h-5" />
-              </div>
-              <input
-                id="customerLoginEmail"
-                type="email"
-                required
-                value={loginEmail}
-                onChange={(e) => {
-                  setLoginEmail(e.target.value);
-                  if (loginError) setLoginError('');
-                }}
-                placeholder="Email Id"
-                aria-label="Email Id"
-                className="w-full h-16 pl-18 pr-6 rounded-3xl border border-neutral-300 bg-white/90 focus:bg-white text-base text-black font-medium placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626] transition-all"
-              />
-            </div>
-
-            {authMode === 'signup' && (
-              <div className="relative flex items-center w-full">
-                <div className="w-11 h-11 rounded-full bg-white shadow-xs border border-neutral-100 flex items-center justify-center absolute left-3 pointer-events-none">
-                  <CallIcon className="w-4 h-4" />
-                </div>
-                <input
-                  id="customerLoginPhone"
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={loginPhone}
-                  onChange={(e) => {
-                    setLoginPhone(e.target.value.replace(/\D/g, ''));
-                    if (loginError) setLoginError('');
-                  }}
-                  placeholder="Mobile Number (10 digits)"
-                  aria-label="Mobile Number"
-                  className="w-full h-16 pl-18 pr-6 rounded-3xl border border-neutral-300 bg-white/90 focus:bg-white text-base text-black font-medium placeholder:text-neutral-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626] transition-all"
-                />
-              </div>
-            )}
-
-            {/* Bold Red Pill Button matching screenshot */}
-            <button
-              type="submit"
-              disabled={isSubmittingAuth}
-              className="w-full h-16 rounded-3xl bg-[#E60000] hover:bg-[#CC0000] active:scale-[0.99] text-white font-bold text-lg tracking-wide flex items-center justify-center transition-all cursor-pointer shadow-md disabled:opacity-75"
-            >
-              <span>
-                {isSubmittingAuth
-                  ? 'Verifying...'
-                  : authMode === 'login'
-                  ? 'Login'
-                  : 'Sign Up'}
-              </span>
-            </button>
-          </form>
-
-          {/* Bottom Toggle Link matching screenshot */}
-          <p className="mt-7 text-sm sm:text-base font-medium text-neutral-500">
-            {authMode === 'login' ? (
-              <>
-                Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signup');
-                    setLoginError('');
-                  }}
-                  className="font-bold text-[#D91B1B] hover:underline cursor-pointer"
-                >
-                  Sign up here
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('login');
-                    setLoginError('');
-                  }}
-                  className="font-bold text-[#D91B1B] hover:underline cursor-pointer"
-                >
-                  Login here
-                </button>
-              </>
-            )}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================================================
-  // SCREEN: PROFESSIONAL BOOKING CONFIRMATION
+  // SCREEN: BOOKING CONFIRMATION SLIP (NO SUDDEN REDIRECT TO HOME)
   // ==========================================================================
   if (confirmedBooking) {
+    const assignedName =
+      confirmedBooking.assignedMechanic?.name ||
+      confirmedBooking.assignedMechanicName;
+    const assignedPhoneRaw =
+      confirmedBooking.assignedMechanic?.phone ||
+      confirmedBooking.assignedMechanicPhone ||
+      '';
+    const assignedPhone = assignedPhoneRaw.replace(/\D/g, '').slice(-10);
+
     const whatsappConfirmationText = encodeURIComponent(
-      `Hello ${BUSINESS_CONFIG.name}, I have booked a service!\n\n` +
-        `Booking Reference: *${confirmedBooking.bookingId}*\n` +
-        `Customer ID: *${confirmedBooking.customerId || customerAccount.id || 'N/A'}*\n` +
+      `Hello ${BUSINESS_CONFIG.name}, my doorstep service booking is confirmed!\n\n` +
+        `Booking ID: *${confirmedBooking.bookingId}*\n` +
+        (confirmedBooking.paymentId
+          ? `Payment ID: *${confirmedBooking.paymentId}*\n`
+          : '') +
         `Name: ${confirmedBooking.customerName}\n` +
-        `Email: ${confirmedBooking.customerEmail || customerAccount.email}\n` +
+        `Email: ${confirmedBooking.customerEmail || ''}\n` +
         `Phone: +91 ${confirmedBooking.phoneNumber}\n` +
         `Vehicle: ${confirmedBooking.brand} ${confirmedBooking.model} (${confirmedBooking.registrationNumber})\n` +
         `Service: ${confirmedBooking.service} - ${confirmedBooking.packageName}\n` +
+        `Amount Paid: ₹${confirmedBooking.packagePrice}\n` +
         `Preferred Slot: ${confirmedBooking.date} (${confirmedBooking.time})\n` +
         `Address: ${confirmedBooking.address}`
     );
 
     return (
       <div className="py-6 sm:py-10 max-w-2xl mx-auto pb-12 text-black">
-        <div className="bg-white rounded-3xl border-2 border-[#DC2626] p-6 sm:p-10 shadow-xs text-center">
+        <div className="bg-white rounded-3xl border-2 border-[#DC2626] p-6 sm:p-10 shadow-sm text-center">
           {/* Official Brand Logo */}
-          <div className="flex justify-center mb-6">
+          <div className="flex justify-center mb-5">
             <BrandLogo variant="card" />
           </div>
 
           {/* Success Icon */}
-          <div className="w-16 h-16 rounded-full bg-red-50 border-2 border-[#DC2626] text-[#DC2626] flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 rounded-full bg-green-50 border-2 border-green-600 text-green-700 flex items-center justify-center mx-auto mb-4">
             <CheckCircle2 className="w-9 h-9" />
           </div>
 
-          <p className="text-xs font-extrabold uppercase tracking-wider text-black mb-1">
-            Booking Confirmed
+          <p className="text-xs font-extrabold uppercase tracking-wider text-green-700 mb-1">
+            Payment Successful · Booking Confirmed
           </p>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-black">
-            Your service request has been received successfully.
+            Booking Confirmation Slip
           </h1>
-          <p className="text-sm text-black font-medium mt-2 max-w-md mx-auto">
-            Our service coordinator at {BUSINESS_CONFIG.name} will call you
-            shortly to confirm technician assignment.
+          <p className="text-sm text-neutral-700 font-medium mt-2 max-w-md mx-auto">
+            A confirmation email has been sent to{' '}
+            <strong className="text-black">
+              {confirmedBooking.customerEmail}
+            </strong>
+            {smsSentFlag ? ' and an SMS alert was sent to your mobile.' : '.'}
           </p>
 
-          {/* Booking Reference Box */}
-          <div className="my-6 p-4 rounded-2xl bg-red-50 border border-red-300 inline-flex flex-col items-center min-w-[240px]">
-            <span className="text-xs font-bold text-black">
-              Booking Reference Number
-            </span>
-            <span className="text-2xl font-extrabold font-mono text-black tracking-wider mt-0.5 tabular-nums">
-              {confirmedBooking.bookingId}
-            </span>
-          </div>
-
-          {/* Summary Details Card */}
-          <div className="text-left bg-neutral-50 rounded-2xl border border-neutral-300 p-5 sm:p-6 space-y-4 mb-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-neutral-200 pb-3 gap-2">
-              <div>
-                <span className="text-xs font-bold text-black block">
-                  Customer Account
-                </span>
-                <span className="text-sm font-extrabold text-black block">
-                  {confirmedBooking.customerName} · +91{' '}
-                  {confirmedBooking.phoneNumber}
-                </span>
-                <span className="text-xs font-bold text-black block">
-                  Email: {confirmedBooking.customerEmail || customerAccount.email}
-                </span>
-              </div>
-              <span className="text-xs font-extrabold text-black">
-                Status: {confirmedBooking.status}
+          {/* Booking ID & Payment ID Box */}
+          <div className="my-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+            <div className="p-4 rounded-2xl bg-red-50 border-2 border-[#DC2626]">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
+                Booking ID
+              </span>
+              <span className="text-lg sm:text-xl font-extrabold font-mono text-[#DC2626] tracking-wide mt-0.5 block break-all">
+                {confirmedBooking.bookingId}
               </span>
             </div>
+            <div className="p-4 rounded-2xl bg-green-50 border-2 border-green-500">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
+                Payment ID (Paid ₹{confirmedBooking.packagePrice})
+              </span>
+              <span className="text-sm sm:text-base font-extrabold font-mono text-green-900 mt-1 block break-all">
+                {confirmedBooking.paymentId || 'Confirmed'}
+              </span>
+            </div>
+          </div>
 
+          {/* Slip Summary Details Card */}
+          <div className="text-left bg-neutral-50 rounded-2xl border border-neutral-300 p-5 sm:p-6 space-y-4 mb-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <span className="text-xs font-bold text-black block">
-                  Selected Vehicle
+                <span className="text-xs font-bold text-neutral-500 block">
+                  Customer Details
+                </span>
+                <span className="text-sm font-extrabold text-black block">
+                  {confirmedBooking.customerName}
+                </span>
+                <span className="text-xs font-bold text-neutral-700 block">
+                  +91 {confirmedBooking.phoneNumber}
+                </span>
+                <span className="text-xs font-semibold text-neutral-700 block break-all">
+                  {confirmedBooking.customerEmail}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-xs font-bold text-neutral-500 block">
+                  Bike Model &amp; Reg No
                 </span>
                 <span className="text-sm font-extrabold text-black block">
                   {confirmedBooking.brand} {confirmedBooking.model} (
                   {confirmedBooking.vehicleType})
                 </span>
-                <span className="text-xs font-mono font-bold text-black">
-                  Reg No: {confirmedBooking.registrationNumber}
+                <span className="text-xs font-mono font-bold text-neutral-800">
+                  Reg: {confirmedBooking.registrationNumber}
                 </span>
               </div>
 
               <div>
-                <span className="text-xs font-bold text-black block">
-                  Selected Service &amp; Package
+                <span className="text-xs font-bold text-neutral-500 block">
+                  Service Name &amp; Package
                 </span>
                 <span className="text-sm font-extrabold text-black block">
                   {confirmedBooking.service}
                 </span>
-                <span className="text-xs text-black font-bold">
-                  {confirmedBooking.packageName} (Starting ₹
-                  {confirmedBooking.packagePrice})
+                <span className="text-xs text-neutral-800 font-bold">
+                  {confirmedBooking.packageName}
                 </span>
               </div>
 
               <div>
-                <span className="text-xs font-bold text-black block">
-                  Preferred Date &amp; Time Slot
+                <span className="text-xs font-bold text-neutral-500 block">
+                  Date &amp; Time Slot
                 </span>
                 <span className="text-sm font-extrabold text-black block tabular-nums">
                   {confirmedBooking.date}
                 </span>
-                <span className="text-xs text-black font-bold">
+                <span className="text-xs text-neutral-800 font-bold">
                   {confirmedBooking.time}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs font-bold text-black block">
-                  Service Location / Address
-                </span>
-                <span className="text-sm font-extrabold text-black block">
-                  {confirmedBooking.address}
                 </span>
               </div>
             </div>
 
-            {confirmedBooking.specialRequest &&
-              confirmedBooking.specialRequest !== 'None' && (
-                <div className="pt-3 border-t border-neutral-200">
-                  <span className="text-xs font-bold text-black block">
-                    Special Request / Notes
-                  </span>
-                  <span className="text-xs sm:text-sm font-medium text-black">
-                    {confirmedBooking.specialRequest}
-                  </span>
-                </div>
-              )}
+            <div className="pt-3 border-t border-neutral-200">
+              <span className="text-xs font-bold text-neutral-500 block">
+                Service Address
+              </span>
+              <span className="text-xs sm:text-sm font-extrabold text-black">
+                {confirmedBooking.address}
+              </span>
+            </div>
 
-            {/* Assigned Mechanic in confirmation if set */}
-            {confirmedBooking.assignedMechanicName && (
+            {/* Live Assigned Mechanic Card inside Slip */}
+            {assignedName ? (
               <div className="pt-3 border-t border-neutral-200">
-                <div className="p-3.5 rounded-xl bg-red-50 border border-[#DC2626] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-white border border-[#DC2626] flex items-center justify-center shrink-0">
-                      <Wrench className="w-4 h-4 text-[#DC2626]" />
+                <div className="p-4 rounded-xl bg-red-50 border-2 border-[#DC2626] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-lg bg-[#DC2626] text-white flex items-center justify-center shrink-0">
+                      <Wrench className="w-4 h-4" />
                     </div>
                     <div>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 block">
-                        Assigned Doorstep Mechanic
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#DC2626] flex items-center gap-1">
+                        <UserCheck className="w-3 h-3" />
+                        Your Assigned Mechanic
                       </span>
-                      <span className="text-sm font-extrabold text-black">
-                        {confirmedBooking.assignedMechanicName}
+                      <span className="text-sm font-extrabold text-black block">
+                        {assignedName}
                       </span>
-                      <span className="text-xs font-semibold text-neutral-600 block">
-                        Work par aane wale mechanic
-                      </span>
+                      {assignedPhone && (
+                        <span className="text-xs font-mono font-bold text-neutral-800 block">
+                          +91 {assignedPhone}
+                        </span>
+                      )}
+                      {confirmedBooking.assignedMechanic?.note && (
+                        <span className="text-xs font-semibold text-neutral-700 block mt-0.5">
+                          {confirmedBooking.assignedMechanic.note}
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  {confirmedBooking.assignedMechanicPhone && (
+                  {assignedPhone && (
                     <a
-                      href={`tel:+91${confirmedBooking.assignedMechanicPhone}`}
-                      className="px-3 py-1.5 rounded-lg bg-[#DC2626] text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-2xs self-start sm:self-center"
+                      href={`tel:+91${assignedPhone}`}
+                      className="px-3.5 py-2 rounded-xl bg-[#DC2626] text-white font-extrabold text-xs inline-flex items-center gap-1.5 self-start sm:self-center"
                     >
                       <CallIcon className="w-3.5 h-3.5" />
-                      <span>Call Mechanic</span>
+                      <span>Call Now</span>
                     </a>
                   )}
                 </div>
               </div>
+            ) : (
+              <div className="pt-3 border-t border-neutral-200 text-xs font-semibold text-neutral-600 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#DC2626] shrink-0" />
+                <span>
+                  Our team is assigning your doorstep mechanic now. Tap{' '}
+                  <strong className="text-black">Track Booking</strong> below to see live mechanic updates!
+                </span>
+              </div>
             )}
           </div>
 
-          {/* Required Action Buttons: Call Us, WhatsApp Us, Back to Home */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <a
-              href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
-              className="min-h-[48px] px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          {/* Primary Slip Action Buttons: Track Booking & Back to Home */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+            <button
+              type="button"
+              onClick={() =>
+                onTrackBooking(
+                  confirmedBooking.bookingId,
+                  confirmedBooking.phoneNumber
+                )
+              }
+              className="min-h-[50px] px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm"
             >
-              <CallIcon className="w-4 h-4" />
-              <span>Call Us</span>
-            </a>
-
-            <a
-              href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}?text=${whatsappConfirmationText}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[48px] px-5 py-3 rounded-xl bg-red-100 hover:bg-red-200 border border-[#DC2626] text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-            >
-              <WhatsAppIcon className="w-5 h-5" />
-              <span>WhatsApp Us</span>
-            </a>
+              <Compass className="w-4 h-4" />
+              <span>Track Booking</span>
+            </button>
 
             <button
               type="button"
@@ -727,11 +739,31 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 setConfirmedBooking(null);
                 onBackToHome();
               }}
-              className="min-h-[48px] px-5 py-3 rounded-xl border border-neutral-400 hover:bg-neutral-100 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[50px] px-5 py-3 rounded-xl border-2 border-neutral-300 hover:bg-neutral-100 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Home className="w-4 h-4 shrink-0 text-black" />
               <span>Back to Home</span>
             </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <a
+              href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-neutral-100 hover:bg-red-50 border border-neutral-300 text-black font-extrabold text-xs flex items-center justify-center gap-1.5"
+            >
+              <CallIcon className="w-4 h-4" />
+              <span>Call Support</span>
+            </a>
+
+            <a
+              href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}?text=${whatsappConfirmationText}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-green-50 hover:bg-green-100 border border-green-400 text-green-900 font-extrabold text-xs flex items-center justify-center gap-1.5"
+            >
+              <WhatsAppIcon className="w-4 h-4" />
+              <span>Share on WhatsApp</span>
+            </a>
           </div>
         </div>
       </div>
@@ -739,48 +771,66 @@ export const BookingView: React.FC<BookingViewProps> = ({
   }
 
   // ==========================================================================
-  // STEP 2: BOOK NOW FORM (UNLOCKED AFTER CUSTOMER EMAIL LOGIN)
+  // GUEST-FIRST SERVICE BOOKING FORM (WITH OPTIONAL CUSTOMER LOGIN)
   // ==========================================================================
   return (
     <div className="py-5 sm:py-8 max-w-3xl mx-auto pb-12 text-black space-y-6">
-      {/* Logged-In Customer Account Strip */}
-      <div className="bg-red-50/90 rounded-2xl border-2 border-[#DC2626] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-white border border-[#DC2626] text-black font-extrabold flex items-center justify-center shrink-0">
-            <CustomerLoginIcon className="w-5 h-5" />
+      {/* Optional Customer Login Strip (never blocks Guest Checkout!) */}
+      {customerAccount ? (
+        <div className="bg-red-50/90 rounded-2xl border-2 border-[#DC2626] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white border border-[#DC2626] text-black font-extrabold flex items-center justify-center shrink-0">
+              <CustomerLoginIcon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-600 block">
+                Logged in — Details Auto-Filled
+              </span>
+              <span className="text-sm font-extrabold text-black truncate block">
+                {customerAccount.name} ({customerAccount.email})
+              </span>
+            </div>
           </div>
-          <div>
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-black block">
-              Logged in Customer Account
-            </span>
-            <span className="text-sm font-extrabold text-black block">
-              {customerAccount.name} ({customerAccount.email})
-            </span>
-          </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={onCustomerLogout}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-neutral-100 border border-neutral-300 text-xs font-extrabold text-black inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5 text-[#DC2626]" />
-          <span>Switch Email / Logout</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={onCustomerLogout}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-neutral-100 border border-neutral-300 text-xs font-extrabold text-black inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5 text-[#DC2626]" />
+            <span>Logout</span>
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-neutral-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <ShieldCheck className="w-5 h-5 text-[#DC2626] shrink-0" />
+            <p className="text-xs sm:text-sm font-semibold text-black">
+              <strong className="font-extrabold">Guest Checkout Enabled</strong> — No login required. Or sign in to auto-fill saved details.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAuthModal(true)}
+            className="min-h-[38px] px-4 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 border border-[#DC2626] text-xs font-extrabold text-black shrink-0 cursor-pointer"
+          >
+            Optional Login
+          </button>
+        </div>
+      )}
 
       {/* Header Banner */}
       <div className="bg-white rounded-3xl border border-neutral-300 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="text-xs font-extrabold text-black uppercase tracking-wider flex items-center gap-1.5 mb-1">
             <span className="w-2 h-2 rounded-full bg-[#DC2626] inline-block" />
-            <span>STEP 2 OF 2 · DOORSTEP &amp; WORKSHOP SERVICE BOOKING</span>
+            <span>DOORSTEP &amp; WORKSHOP SERVICE BOOKING</span>
           </span>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-black">
             Book Your Service
           </h1>
-          <p className="text-sm sm:text-base text-black font-medium mt-1">
-            Get professional automobile service at your convenience.
+          <p className="text-sm sm:text-base text-neutral-700 font-medium mt-1">
+            Get professional automobile service at your convenience with secure Razorpay checkout.
           </p>
         </div>
         <BrandLogo variant="compact" className="self-start sm:self-center" />
@@ -788,11 +838,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
       {/* Booking Form Card */}
       <form
-        onSubmit={handleSubmit}
+        onSubmit={handleSubmitAndPay}
         noValidate
         className="bg-white rounded-3xl border border-neutral-300 p-5 sm:p-8 space-y-6"
       >
-        {/* Error summary alert if validation fails */}
+        {/* Error summary alert */}
         {Object.keys(errors).length > 0 && (
           <div
             role="alert"
@@ -805,8 +855,21 @@ export const BookingView: React.FC<BookingViewProps> = ({
               </strong>
               <span className="font-medium">
                 Fill in all required contact, vehicle, and schedule details to
-                complete your booking.
+                continue to payment.
               </span>
+            </div>
+          </div>
+        )}
+
+        {paymentError && (
+          <div
+            role="alert"
+            className="p-4 rounded-2xl bg-red-50 border-2 border-[#DC2626] text-black flex items-start gap-3"
+          >
+            <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm text-black">
+              <strong className="font-extrabold block">Payment Notice</strong>
+              <span className="font-medium">{paymentError}</span>
             </div>
           </div>
         )}
@@ -819,13 +882,13 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Field 1: Customer Name */}
+            {/* Customer Name */}
             <div>
               <label
                 htmlFor="customerName"
                 className="block text-xs sm:text-sm font-extrabold text-black mb-1.5"
               >
-                Customer Name <span className="text-[#DC2626]">*</span>
+                Full Name <span className="text-[#DC2626]">*</span>
               </label>
               <input
                 id="customerName"
@@ -850,24 +913,41 @@ export const BookingView: React.FC<BookingViewProps> = ({
               )}
             </div>
 
-            {/* Verified Login Email (Read-only) */}
+            {/* Email ID (Editable for guests, auto-filled if logged in) */}
             <div>
               <label
-                htmlFor="customerEmailReadonly"
+                htmlFor="customerEmail"
                 className="block text-xs sm:text-sm font-extrabold text-black mb-1.5"
               >
-                Logged-in Email ID
+                Email ID <span className="text-[#DC2626]">*</span>
               </label>
-              <input
-                id="customerEmailReadonly"
-                type="email"
-                readOnly
-                value={customerAccount.email}
-                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-neutral-300 bg-neutral-100 text-sm text-black font-bold cursor-not-allowed"
-              />
+              <div className="relative flex items-center">
+                <Mail className="w-4 h-4 text-neutral-500 absolute left-3.5 pointer-events-none" />
+                <input
+                  id="customerEmail"
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => {
+                    setCustomerEmail(e.target.value);
+                    if (errors.customerEmail)
+                      setErrors({ ...errors, customerEmail: undefined });
+                  }}
+                  placeholder="yourname@gmail.com"
+                  className={`w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border text-sm text-black font-medium placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#DC2626] transition-all ${
+                    errors.customerEmail
+                      ? 'border-[#DC2626] bg-red-50/40'
+                      : 'border-neutral-300 bg-neutral-50/50 focus:bg-white'
+                  }`}
+                />
+              </div>
+              {errors.customerEmail && (
+                <p className="text-xs text-black font-bold mt-1">
+                  • {errors.customerEmail}
+                </p>
+              )}
             </div>
 
-            {/* Field 2: Mobile Number */}
+            {/* Mobile Number */}
             <div>
               <label
                 htmlFor="phoneNumber"
@@ -919,7 +999,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Field 3: Vehicle Type */}
             <div>
               <label
                 htmlFor="vehicleType"
@@ -941,7 +1020,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
               </select>
             </div>
 
-            {/* Field 4: Vehicle Brand */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label
@@ -979,7 +1057,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
               </select>
             </div>
 
-            {/* Field 5: Vehicle Model */}
             <div>
               <label
                 htmlFor="vehicleModel"
@@ -1042,7 +1119,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
               )}
             </div>
 
-            {/* Field 6: Vehicle Registration Number */}
             <div>
               <label
                 htmlFor="registrationNumber"
@@ -1084,7 +1160,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-            {/* Field 7: Service Type */}
             <div>
               <label
                 htmlFor="serviceType"
@@ -1106,7 +1181,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
               </select>
             </div>
 
-            {/* Field 8: Service Package Dropdown */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label
@@ -1132,14 +1206,13 @@ export const BookingView: React.FC<BookingViewProps> = ({
               >
                 {SERVICE_PACKAGES.map((pkg) => (
                   <option key={pkg.id} value={pkg.id}>
-                    {pkg.name} ({pkg.ccCategory}) — Starting ₹{pkg.price}
+                    {pkg.name} ({pkg.ccCategory}) — ₹{pkg.price}
                   </option>
                 ))}
               </select>
             </div>
           </div>
 
-          {/* Interactive Package Preview Strip */}
           <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs font-extrabold text-black">
@@ -1152,10 +1225,10 @@ export const BookingView: React.FC<BookingViewProps> = ({
             </div>
             <div className="sm:text-right shrink-0">
               <span className="text-xs font-bold text-black block">
-                Package Labour Estimate
+                Booking Amount
               </span>
-              <span className="text-lg font-extrabold text-black tabular-nums">
-                Starting from ₹{selectedPackageObj.price}
+              <span className="text-xl font-extrabold text-[#DC2626] tabular-nums">
+                ₹{selectedPackageObj.price}
               </span>
             </div>
           </div>
@@ -1169,7 +1242,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-            {/* Field 9: Preferred Date */}
             <div>
               <label
                 htmlFor="preferredDate"
@@ -1195,7 +1267,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
               )}
             </div>
 
-            {/* Field 10: Preferred Time Slot */}
             <div>
               <label
                 htmlFor="preferredTimeSlot"
@@ -1203,24 +1274,21 @@ export const BookingView: React.FC<BookingViewProps> = ({
               >
                 Preferred Time Slot <span className="text-[#DC2626]">*</span>
               </label>
-              <div className="relative">
-                <select
-                  id="preferredTimeSlot"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-neutral-300 bg-neutral-50/50 focus:bg-white text-sm text-black font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-                >
-                  {PREFERRED_TIME_SLOTS.map((slot) => (
-                    <option key={slot} value={slot}>
-                      {slot}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                id="preferredTimeSlot"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-neutral-300 bg-neutral-50/50 focus:bg-white text-sm text-black font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+              >
+                {PREFERRED_TIME_SLOTS.map((slot) => (
+                  <option key={slot} value={slot}>
+                    {slot}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          {/* Interactive Time Slot Buttons */}
           <div className="mb-5">
             <span className="text-xs font-bold text-black mb-2 flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-[#DC2626]" />
@@ -1234,7 +1302,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
                   onClick={() => setTime(slot)}
                   className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer whitespace-nowrap ${
                     time === slot
-                      ? 'bg-[#DC2626] text-black border-red-800 shadow-xs'
+                      ? 'bg-[#DC2626] text-white border-red-800 shadow-xs'
                       : 'bg-neutral-50 text-black border-neutral-300 hover:bg-red-50'
                   }`}
                 >
@@ -1244,7 +1312,6 @@ export const BookingView: React.FC<BookingViewProps> = ({
             </div>
           </div>
 
-          {/* Field 11: Service Location / Address */}
           <div className="mb-4">
             <label
               htmlFor="serviceAddress"
@@ -1263,7 +1330,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
                   if (errors.address)
                     setErrors({ ...errors, address: undefined });
                 }}
-                placeholder="Enter your city or complete address"
+                placeholder="Enter your house/flat no., locality, and city"
                 className={`w-full pl-10 pr-4 py-3 rounded-xl border text-sm text-black font-medium placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#DC2626] transition-all ${
                   errors.address
                     ? 'border-[#DC2626] bg-red-50/40'
@@ -1278,19 +1345,16 @@ export const BookingView: React.FC<BookingViewProps> = ({
             )}
           </div>
 
-          {/* Field 12: Special Request */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label
-                htmlFor="specialRequest"
-                className="block text-xs sm:text-sm font-extrabold text-black"
-              >
-                Special Request (Optional)
-              </label>
-            </div>
+            <label
+              htmlFor="specialRequest"
+              className="block text-xs sm:text-sm font-extrabold text-black mb-1.5"
+            >
+              Special Request (Optional)
+            </label>
             <textarea
               id="specialRequest"
-              rows={3}
+              rows={2}
               value={specialRequest}
               onChange={(e) => setSpecialRequest(e.target.value)}
               placeholder="Describe your problem or special request..."
@@ -1299,7 +1363,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </div>
         </div>
 
-        {/* MANDATORY TERMS OF SERVICE CHECKBOX & PAYMENT BUTTON */}
+        {/* TERMS & RAZORPAY SUBMIT */}
         <div className="pt-2 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-red-50/70 border border-red-200">
             <label
@@ -1310,7 +1374,10 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 id="bookingFormTermsCheckbox"
                 type="checkbox"
                 checked={agreedToTermsInForm}
-                onChange={(e) => setAgreedToTermsInForm(e.target.checked)}
+                onChange={(e) => {
+                  setAgreedToTermsInForm(e.target.checked);
+                  if (paymentError) setPaymentError('');
+                }}
                 className="w-5 h-5 accent-[#DC2626] rounded cursor-pointer shrink-0"
               />
               <span className="text-xs sm:text-sm font-semibold text-black">
@@ -1324,117 +1391,42 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
           <button
             type="submit"
-            disabled={!agreedToTermsInForm}
-            className={`w-full min-h-[54px] py-4 px-6 rounded-2xl font-extrabold text-base tracking-wide uppercase flex items-center justify-center gap-2 transition-all border ${
-              agreedToTermsInForm
-                ? 'bg-[#DC2626] hover:bg-red-700 active:scale-[0.99] text-black shadow-md border-red-800 cursor-pointer'
-                : 'bg-neutral-200 border-neutral-300 text-neutral-500 opacity-60 cursor-not-allowed'
+            disabled={!agreedToTermsInForm || isProcessingPayment}
+            className={`w-full min-h-[54px] py-4 px-6 rounded-2xl font-extrabold text-base tracking-wide flex items-center justify-center gap-2.5 transition-all border ${
+              agreedToTermsInForm && !isProcessingPayment
+                ? 'bg-[#DC2626] hover:bg-red-700 active:scale-[0.99] text-white shadow-md border-red-800 cursor-pointer'
+                : 'bg-neutral-200 border-neutral-300 text-neutral-500 opacity-70 cursor-not-allowed'
             }`}
           >
-            <span>Book Now</span>
+            {isProcessingPayment ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>{paymentStatusText || 'Processing Payment...'}</span>
+              </>
+            ) : (
+              <>
+                <CreditCard className="w-5 h-5" />
+                <span>
+                  Pay ₹{selectedPackageObj.price} &amp; Confirm Booking
+                </span>
+              </>
+            )}
           </button>
-          <p className="text-center text-xs font-bold text-black mt-2">
-            No advance payment required now · Pay after service completion
+
+          <p className="text-center text-xs font-bold text-neutral-600 flex items-center justify-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-[#DC2626]" />
+            <span>
+              Secured by Razorpay · Instant SRV- Booking ID, Email &amp; SMS Confirmation
+            </span>
           </p>
         </div>
       </form>
 
-      {/* Customer's Previous Bookings Linked to Email ID */}
-      {myBookings.length > 0 && (
-        <div className="bg-white rounded-3xl border border-neutral-300 p-5 sm:p-7 space-y-4">
-          <div className="flex items-center gap-2 border-b border-neutral-200 pb-3">
-            <ClipboardList className="w-5 h-5 text-[#DC2626]" />
-            <h2 className="text-base sm:text-lg font-extrabold text-black">
-              My Bookings ({customerAccount.email})
-            </h2>
-          </div>
-
-          <div className="space-y-4">
-            {myBookings.map((b) => (
-              <div
-                key={b.bookingId}
-                className="p-4 sm:p-5 rounded-2xl bg-neutral-50 border border-neutral-300 space-y-3 text-xs text-black"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-200 pb-2.5">
-                  <div>
-                    <span className="font-mono font-extrabold text-sm text-[#DC2626]">
-                      {b.bookingId}
-                    </span>{' '}
-                    ·{' '}
-                    <strong className="font-extrabold">
-                      {b.brand} {b.model} ({b.registrationNumber})
-                    </strong>
-                    <p className="font-semibold mt-0.5 text-neutral-700">
-                      {b.service} — {b.packageName} (₹{b.packagePrice}) · Slot: {b.date} ({b.time})
-                    </p>
-                  </div>
-                  <span className="px-3 py-1 rounded-lg bg-red-100 border border-[#DC2626] font-extrabold self-start sm:self-center">
-                    Status: {b.status}
-                  </span>
-                </div>
-
-                {/* Assigned Mechanic Highlight for Customer */}
-                <div className="p-3.5 rounded-xl bg-white border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-red-50 border border-[#DC2626] flex items-center justify-center shrink-0">
-                      <Wrench className="w-4 h-4 text-[#DC2626]" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-500 block">
-                        Assigned Doorstep Mechanic
-                      </span>
-                      {b.assignedMechanicName ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold text-black">
-                            {b.assignedMechanicName}
-                          </span>
-                          <span className="text-xs font-semibold text-neutral-600">
-                            · Work par aane wale mechanic
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-xs font-bold text-neutral-600">
-                          Mechanic assignment in progress · Will be assigned shortly
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {b.assignedMechanicPhone && (
-                    <div className="flex items-center gap-2 self-start sm:self-center">
-                      <a
-                        href={`tel:+91${b.assignedMechanicPhone}`}
-                        className="px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-2xs"
-                      >
-                        <CallIcon className="w-3.5 h-3.5" />
-                        <span>Call Mechanic</span>
-                      </a>
-                      <a
-                        href={`https://wa.me/91${b.assignedMechanicPhone}?text=${encodeURIComponent(
-                          `Hello ${b.assignedMechanicName}, regarding my booking ${b.bookingId} for ${b.brand} ${b.model}`
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-2xs"
-                      >
-                        <WhatsAppIcon className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-
-                {/* Booking Address */}
-                <div className="pt-1 text-xs">
-                  <span className="font-semibold text-neutral-500">
-                    Address: {b.address}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <CustomerAuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onAuthSuccess={handleAuthSuccess}
+      />
     </div>
   );
 };

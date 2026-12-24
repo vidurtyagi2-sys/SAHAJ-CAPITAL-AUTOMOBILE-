@@ -17,7 +17,10 @@ import {
   Mail,
   LogOut,
   ArrowUp,
+  Compass,
 } from 'lucide-react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { auth } from './firebase';
 import {
   BUSINESS_CONFIG,
   SERVICE_PACKAGES,
@@ -31,6 +34,7 @@ import {
   SocialLinks,
   MechanicRecord,
   BookingPushAlert,
+  AssignedMechanic,
 } from './config/siteConfig';
 import { BrandLogo } from './components/BrandLogo';
 import { WhatsAppIcon } from './components/WhatsAppIcon';
@@ -48,11 +52,12 @@ import { PackagesView } from './components/PackagesView';
 import { ContactView } from './components/ContactView';
 import { ServiceChecklistModal } from './components/ServiceChecklistModal';
 import { AdminPortalView } from './components/AdminPortalView';
+import { MyBookingsView } from './components/MyBookingsView';
 import { LegalModal, LegalModalType } from './components/LegalModals';
 import { playNotificationChime } from './components/AdminPushNotificationSystem';
 import { api } from './config/api';
 
-type ActiveTab = 'home' | 'book' | 'packages' | 'contact' | 'admin-login';
+type ActiveTab = 'home' | 'book' | 'track' | 'packages' | 'contact' | 'admin-login';
 
 const STORAGE_KEY = 'sahaj_capital_automobile_bookings_v1';
 const CUSTOMER_AUTH_KEY = 'sahaj_capital_customer_email_auth_v1';
@@ -117,7 +122,11 @@ export default function App() {
     }
   };
 
+  const [initialTrackId, setInitialTrackId] = useState('');
+  const [initialTrackPhone, setInitialTrackPhone] = useState('');
+
   const handleCustomerLogout = () => {
+    signOut(auth).catch(() => {});
     setCustomerAccount(null);
     try {
       localStorage.removeItem(CUSTOMER_AUTH_KEY);
@@ -125,6 +134,35 @@ export default function App() {
       // Ignore
     }
   };
+
+  // Sync optional Customer Login state with Firebase Auth (separate from Admin Portal)
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (!user || !user.email) return;
+      try {
+        const profile = await api.getCustomerProfile(user.uid);
+        const synced: CustomerAccount = {
+          id: user.uid,
+          name:
+            profile?.name ||
+            user.displayName ||
+            user.email
+              .split('@')[0]
+              .replace(/[._-]+/g, ' ')
+              .replace(/\b\w/g, (c) => c.toUpperCase()),
+          email: user.email.toLowerCase(),
+          phoneNumber: profile?.phoneNumber,
+          address: profile?.address,
+          loggedInAt: new Date().toLocaleString('en-IN'),
+        };
+        setCustomerAccount(synced);
+        localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(synced));
+      } catch {
+        // Ignore profile fetch error
+      }
+    });
+    return () => unsubAuth();
+  }, []);
 
   const [selectedServiceType, setSelectedServiceType] =
     useState<string>('General Service');
@@ -258,30 +296,6 @@ export default function App() {
     };
 
     loadInitialServerData();
-
-    // If customer already has session saved in browser, synchronize customerId with server
-    if (customerAccount && customerAccount.email) {
-      api
-        .customerAuth(
-          customerAccount.name || '',
-          customerAccount.email,
-          customerAccount.phoneNumber
-        )
-        .then((res) => {
-          if (isMounted && res?.customer) {
-            setCustomerAccount(res.customer);
-            try {
-              localStorage.setItem(
-                CUSTOMER_AUTH_KEY,
-                JSON.stringify(res.customer)
-              );
-            } catch {
-              // Ignore
-            }
-          }
-        })
-        .catch(() => {});
-    }
 
     return () => {
       isMounted = false;
@@ -456,6 +470,44 @@ export default function App() {
     api.assignMechanic(bookingId, mechanicId);
   };
 
+  const handleAssignMechanicDetails = async (
+    bookingId: string,
+    mechanic: AssignedMechanic
+  ) => {
+    const cleanPhone = mechanic.phone.replace(/\D/g, '').slice(-10);
+    const cleanedMechanic: AssignedMechanic = {
+      name: mechanic.name.trim(),
+      phone: cleanPhone,
+      experience: mechanic.experience?.trim() || undefined,
+      note: mechanic.note?.trim() || undefined,
+      assignedAt: mechanic.assignedAt || new Date().toISOString(),
+    };
+
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.bookingId === bookingId
+          ? {
+              ...b,
+              assignedMechanic: cleanedMechanic,
+              assignedMechanicName: cleanedMechanic.name,
+              assignedMechanicPhone: cleanedMechanic.phone,
+              status: 'Mechanic Assigned',
+            }
+          : b
+      )
+    );
+
+    setPushNotifications((prev) =>
+      prev.map((n) =>
+        n.bookingId === bookingId
+          ? { ...n, assignedMechanicName: cleanedMechanic.name }
+          : n
+      )
+    );
+
+    await api.assignMechanicDetails(bookingId, cleanedMechanic);
+  };
+
   const handleMarkNotificationAsRead = (id: string) => {
     setPushNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
@@ -616,6 +668,17 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => handleNavigateTab('track')}
+            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
+              activeTab === 'track'
+                ? 'border-[#DC2626]'
+                : 'border-transparent hover:border-red-300'
+            }`}
+          >
+            My Bookings
+          </button>
+          <button
+            type="button"
             onClick={() => handleNavigateTab('packages')}
             className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
               activeTab === 'packages'
@@ -748,6 +811,19 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => handleNavigateTab('track')}
+                  className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl text-left text-sm font-extrabold flex items-center gap-3 transition-colors cursor-pointer ${
+                    activeTab === 'track'
+                      ? 'bg-[#DC2626] text-black'
+                      : 'text-black hover:bg-red-50'
+                  }`}
+                >
+                  <Compass className="w-4 h-4 text-black" />
+                  <span>My Bookings / Track</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleNavigateTab('packages')}
                   className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl text-left text-sm font-extrabold flex items-center gap-3 transition-colors cursor-pointer ${
                     activeTab === 'packages'
@@ -865,13 +941,28 @@ export default function App() {
             customerAccount={customerAccount}
             onCustomerLogin={handleCustomerLogin}
             onCustomerLogout={handleCustomerLogout}
-            customerBookings={bookings}
             initialServiceType={selectedServiceType}
             initialPackageId={selectedPackageId}
             initialSpecialOfferApplied={specialOfferApplied}
             onCreateBooking={handleCreateBooking}
             onBackToHome={() => handleNavigateTab('home')}
+            onTrackBooking={(bookingId, phoneNumber) => {
+              setInitialTrackId(bookingId);
+              setInitialTrackPhone(phoneNumber);
+              handleNavigateTab('track');
+            }}
             onOpenChecklistById={handleOpenChecklistById}
+          />
+        )}
+
+        {activeTab === 'track' && (
+          <MyBookingsView
+            customerAccount={customerAccount}
+            onCustomerLogin={handleCustomerLogin}
+            onCustomerLogout={handleCustomerLogout}
+            initialTrackBookingId={initialTrackId}
+            initialTrackPhone={initialTrackPhone}
+            onBookNew={() => handleNavigateTab('book')}
           />
         )}
 
@@ -898,6 +989,7 @@ export default function App() {
             onAddMechanic={handleAddMechanic}
             onDeleteMechanic={handleDeleteMechanic}
             onAssignMechanic={handleAssignMechanic}
+            onAssignMechanicDetails={handleAssignMechanicDetails}
             notifications={pushNotifications}
             onMarkNotificationAsRead={handleMarkNotificationAsRead}
             onMarkAllNotificationsAsRead={handleMarkAllNotificationsAsRead}
@@ -1118,7 +1210,7 @@ export default function App() {
       {/* FIXED BOTTOM NAVIGATION BAR ON MOBILE */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#DC2626] grid grid-cols-4 items-center h-16 px-1 text-black"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t-2 border-[#DC2626] grid grid-cols-5 items-center h-16 px-1 text-black"
       >
         <button
           type="button"
@@ -1162,6 +1254,21 @@ export default function App() {
           <Wrench className="w-5 h-5 text-black" />
           <span className="text-[11px] tracking-tight mt-0.5 whitespace-nowrap text-black">
             Services
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigateTab('track')}
+          className={`min-h-[48px] mx-1 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer text-black ${
+            activeTab === 'track'
+              ? 'bg-[#DC2626] font-extrabold'
+              : 'hover:bg-red-50 font-semibold'
+          }`}
+        >
+          <Compass className="w-5 h-5 text-black" />
+          <span className="text-[11px] tracking-tight mt-0.5 whitespace-nowrap text-black">
+            Track
           </span>
         </button>
 

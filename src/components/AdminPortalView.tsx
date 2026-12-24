@@ -35,6 +35,7 @@ import {
   SocialLinks,
   MechanicRecord,
   BookingPushAlert,
+  AssignedMechanic,
 } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -59,6 +60,10 @@ interface AdminPortalViewProps {
   onAddMechanic: (mechanic: MechanicRecord) => void;
   onDeleteMechanic: (mechanicId: string) => void;
   onAssignMechanic: (bookingId: string, mechanicId: string) => void;
+  onAssignMechanicDetails?: (
+    bookingId: string,
+    mechanic: AssignedMechanic
+  ) => Promise<void> | void;
   notifications: BookingPushAlert[];
   onMarkNotificationAsRead: (id: string) => void;
   onMarkAllNotificationsAsRead: () => void;
@@ -90,6 +95,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   onAddMechanic,
   onDeleteMechanic,
   onAssignMechanic,
+  onAssignMechanicDetails,
   notifications,
   onMarkNotificationAsRead,
   onMarkAllNotificationsAsRead,
@@ -156,6 +162,67 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [mechStatus, setMechStatus] = useState<'Available' | 'On Duty' | 'Inactive'>('Available');
   const [mechSuccessMsg, setMechSuccessMsg] = useState('');
   const [mechErrorMsg, setMechErrorMsg] = useState('');
+
+  // Assign Mechanic Modal State (per booking)
+  const [assignModalBooking, setAssignModalBooking] =
+    useState<BookingRecord | null>(null);
+  const [assignName, setAssignName] = useState('');
+  const [assignPhone, setAssignPhone] = useState('');
+  const [assignExperience, setAssignExperience] = useState('');
+  const [assignNote, setAssignNote] = useState('');
+  const [assignError, setAssignError] = useState('');
+  const [assignSaving, setAssignSaving] = useState(false);
+
+  const openAssignModal = (booking: BookingRecord) => {
+    setAssignModalBooking(booking);
+    setAssignName(
+      booking.assignedMechanic?.name || booking.assignedMechanicName || ''
+    );
+    setAssignPhone(
+      booking.assignedMechanic?.phone || booking.assignedMechanicPhone || ''
+    );
+    setAssignExperience(booking.assignedMechanic?.experience || '');
+    setAssignNote(booking.assignedMechanic?.note || '');
+    setAssignError('');
+  };
+
+  const handleSaveAssignedMechanic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignModalBooking) return;
+    setAssignError('');
+
+    const cleanName = assignName.trim();
+    const cleanPhone = assignPhone.replace(/\D/g, '').slice(-10);
+
+    if (cleanName.length < 2) {
+      setAssignError('Please enter the mechanic name.');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setAssignError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
+    const details: AssignedMechanic = {
+      name: cleanName,
+      phone: cleanPhone,
+      experience: assignExperience.trim() || undefined,
+      note: assignNote.trim() || undefined,
+      assignedAt: new Date().toISOString(),
+    };
+
+    setAssignSaving(true);
+    try {
+      if (onAssignMechanicDetails) {
+        await onAssignMechanicDetails(assignModalBooking.bookingId, details);
+      }
+      setAssignModalBooking(null);
+    } catch {
+      setAssignError('Could not save assigned mechanic. Please try again.');
+    } finally {
+      setAssignSaving(false);
+    }
+  };
 
   const handleCreateMechanic = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1467,6 +1534,14 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       <span className="font-extrabold text-black">
                         Status: {booking.status}
                       </span>
+                      {booking.paymentId && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="px-2 py-0.5 rounded-md bg-green-100 border border-green-400 text-green-900 font-mono text-[11px] font-extrabold">
+                            Paid ({booking.paymentId})
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1625,86 +1700,135 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   </div>
 
                   {/* Mechanic Assignment Row */}
-                  <div className="mt-3 pt-3 border-t border-neutral-200 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-red-50/60 p-3.5 rounded-xl border border-red-200">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-white border border-[#DC2626] flex items-center justify-center shrink-0">
-                        <Wrench className="w-4 h-4 text-[#DC2626]" />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600 block">
-                          Assigned Mechanic for Doorstep Service
-                        </span>
-                        {booking.assignedMechanicName ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-extrabold text-black">
-                              {booking.assignedMechanicName}
-                            </span>
-                            {booking.assignedMechanicPhone && (
-                              <span className="text-xs font-mono font-bold text-neutral-800">
-                                (+91 {booking.assignedMechanicPhone})
+                  {(() => {
+                    const assignedName =
+                      booking.assignedMechanic?.name ||
+                      booking.assignedMechanicName;
+                    const assignedPhone = (
+                      booking.assignedMechanic?.phone ||
+                      booking.assignedMechanicPhone ||
+                      ''
+                    )
+                      .replace(/\D/g, '')
+                      .slice(-10);
+                    const assignedExp = booking.assignedMechanic?.experience;
+                    const assignedNote = booking.assignedMechanic?.note;
+                    const custPhone = String(booking.phoneNumber || '')
+                      .replace(/\D/g, '')
+                      .slice(-10);
+                    const notifyMsg = `SCA SERVICE: Mechanic assigned for Booking ${booking.bookingId}!\nMechanic: ${assignedName}${assignedPhone ? ` (+91 ${assignedPhone})` : ''}${assignedExp ? `\nExperience: ${assignedExp}` : ''}${assignedNote ? `\nETA/Note: ${assignedNote}` : ''}\nVehicle: ${booking.brand} ${booking.model}`;
+
+                    return (
+                      <div className="mt-3 pt-3 border-t border-neutral-200 flex flex-col gap-3 bg-red-50/60 p-3.5 rounded-xl border border-red-200">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="flex items-start gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-white border border-[#DC2626] flex items-center justify-center shrink-0 mt-0.5">
+                              <Wrench className="w-4 h-4 text-[#DC2626]" />
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600 block">
+                                Assigned Mechanic for Doorstep Service
                               </span>
-                            )}
-                            <span className="px-2 py-0.5 rounded-md bg-green-100 text-green-800 border border-green-300 text-[10px] font-extrabold">
-                              Assigned
-                            </span>
+                              {assignedName ? (
+                                <div className="space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-extrabold text-black">
+                                      {assignedName}
+                                    </span>
+                                    {assignedPhone && (
+                                      <span className="text-xs font-mono font-bold text-neutral-800">
+                                        (+91 {assignedPhone})
+                                      </span>
+                                    )}
+                                    <span className="px-2 py-0.5 rounded-md bg-green-100 text-green-800 border border-green-300 text-[10px] font-extrabold">
+                                      Mechanic Assigned
+                                    </span>
+                                  </div>
+                                  {(assignedExp || assignedNote) && (
+                                    <p className="text-xs font-semibold text-neutral-700">
+                                      {assignedExp ? `Exp: ${assignedExp}` : ''}
+                                      {assignedExp && assignedNote ? ' · ' : ''}
+                                      {assignedNote ? `ETA/Note: ${assignedNote}` : ''}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs font-bold text-[#DC2626]">
+                                  No mechanic assigned yet — assign to update customer live
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <span className="text-xs font-bold text-[#DC2626]">
-                            No mechanic assigned yet — please select one
-                          </span>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openAssignModal(booking)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                            >
+                              <Wrench className="w-3.5 h-3.5" />
+                              <span>
+                                {assignedName ? 'Edit Mechanic' : 'Assign Mechanic'}
+                              </span>
+                            </button>
+
+                            {assignedPhone && (
+                              <>
+                                <a
+                                  href={`tel:+91${assignedPhone}`}
+                                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white border border-neutral-300 hover:border-[#DC2626] text-black text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs"
+                                  title={`Call mechanic ${assignedName}`}
+                                >
+                                  <CallIcon className="w-3.5 h-3.5" />
+                                  <span>Call Mech</span>
+                                </a>
+                                <a
+                                  href={`https://wa.me/91${assignedPhone}?text=${encodeURIComponent(
+                                    `Hello ${assignedName}, new doorstep booking assigned to you!\n\nBooking ID: ${booking.bookingId}\nCustomer: ${booking.customerName} (+91 ${custPhone})\nVehicle: ${booking.brand} ${booking.model} (${booking.registrationNumber})\nService: ${booking.service} - ${booking.packageName}\nSlot: ${booking.date} (${booking.time})\nAddress: ${booking.address}`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs"
+                                  title="Send job details to mechanic on WhatsApp"
+                                >
+                                  <WhatsAppIcon className="w-3.5 h-3.5" />
+                                  <span>Mech WA</span>
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {assignedName && custPhone && (
+                          <div className="pt-2.5 border-t border-red-200/80 flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-extrabold text-black mr-1">
+                              Notify Customer:
+                            </span>
+                            <a
+                              href={`https://wa.me/91${custPhone}?text=${encodeURIComponent(
+                                notifyMsg
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1faa53] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs"
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5" />
+                              <span>Notify Customer (WhatsApp)</span>
+                            </a>
+                            <a
+                              href={`sms:+91${custPhone}?body=${encodeURIComponent(
+                                notifyMsg
+                              )}`}
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>Send SMS</span>
+                            </a>
+                          </div>
                         )}
                       </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label
-                        htmlFor={`assign-mech-${booking.bookingId}`}
-                        className="text-xs font-extrabold text-black shrink-0"
-                      >
-                        Assign:
-                      </label>
-                      <select
-                        id={`assign-mech-${booking.bookingId}`}
-                        value={booking.assignedMechanicId || ''}
-                        onChange={(e) =>
-                          onAssignMechanic(booking.bookingId, e.target.value)
-                        }
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-neutral-300 bg-white text-xs font-extrabold text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626] cursor-pointer"
-                      >
-                        <option value="">-- None / Unassign --</option>
-                        {mechanics.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.specialization.split(',')[0]} · {m.phoneNumber})
-                          </option>
-                        ))}
-                      </select>
-
-                      {booking.assignedMechanicPhone && (
-                        <div className="flex items-center gap-1.5">
-                          <a
-                            href={`tel:+91${booking.assignedMechanicPhone}`}
-                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white border border-neutral-300 hover:border-[#DC2626] text-black text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs"
-                            title={`Call mechanic ${booking.assignedMechanicName}`}
-                          >
-                            <CallIcon className="w-3.5 h-3.5" />
-                            <span>Call</span>
-                          </a>
-                          <a
-                            href={`https://wa.me/91${booking.assignedMechanicPhone}?text=${encodeURIComponent(
-                              `Hello ${booking.assignedMechanicName}, new doorstep booking assigned to you!\n\nBooking ID: ${booking.bookingId}\nCustomer: ${booking.customerName} (+91 ${booking.phoneNumber})\nVehicle: ${booking.brand} ${booking.model} (${booking.registrationNumber})\nService: ${booking.service} - ${booking.packageName}\nSlot: ${booking.date} (${booking.time})\nAddress: ${booking.address}`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-green-500 hover:bg-green-600 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs"
-                            title="Send booking details to mechanic on WhatsApp"
-                          >
-                            <WhatsAppIcon className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -1726,6 +1850,142 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         onDismissToast={onDismissToast}
         onRefreshData={onRefreshData}
       />
+
+      {/* Assign Mechanic Modal */}
+      {assignModalBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Assign Mechanic"
+        >
+          <div className="bg-white w-full max-w-md rounded-3xl border-2 border-[#DC2626] p-6 shadow-2xl space-y-4 text-black max-h-[90vh] overflow-y-auto">
+            <div className="border-b border-neutral-200 pb-3">
+              <h3 className="text-lg font-extrabold text-black">
+                Assign Mechanic
+              </h3>
+              <p className="text-xs font-semibold text-neutral-600">
+                Booking{' '}
+                <span className="font-mono font-extrabold text-[#DC2626]">
+                  {assignModalBooking.bookingId}
+                </span>{' '}
+                · {assignModalBooking.brand} {assignModalBooking.model}
+              </p>
+            </div>
+
+            {mechanics.length > 0 && (
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500 block mb-1.5">
+                  Quick Select from Team
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {mechanics.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setAssignName(m.name);
+                        setAssignPhone(m.phoneNumber);
+                        setAssignExperience(m.experienceYears || '');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-[#DC2626] text-xs font-extrabold text-black cursor-pointer"
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {assignError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-[#DC2626] text-xs font-bold text-black flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{assignError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveAssignedMechanic} className="space-y-3">
+              <div>
+                <label className="block text-xs font-extrabold text-black mb-1">
+                  Mechanic Name <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={assignName}
+                  onChange={(e) => setAssignName(e.target.value)}
+                  placeholder="Enter mechanic full name"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-black mb-1">
+                  Mechanic Mobile Number <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  required
+                  value={assignPhone}
+                  onChange={(e) =>
+                    setAssignPhone(e.target.value.replace(/\D/g, ''))
+                  }
+                  placeholder="10-digit mobile number"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-black mb-1">
+                  Experience (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={assignExperience}
+                  onChange={(e) => setAssignExperience(e.target.value)}
+                  placeholder="e.g. 6 Years"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-black mb-1">
+                  ETA / Note for Customer (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={assignNote}
+                  onChange={(e) => setAssignNote(e.target.value)}
+                  placeholder="e.g. Reaching in 30 mins with genuine kit"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalBooking(null)}
+                  className="min-h-[44px] rounded-xl border border-neutral-300 hover:bg-neutral-100 text-xs font-extrabold text-black cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assignSaving}
+                  className="min-h-[44px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-70"
+                >
+                  {assignSaving ? 'Saving...' : 'Save & Notify Live'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
