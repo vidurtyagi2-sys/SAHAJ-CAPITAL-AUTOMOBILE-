@@ -23,7 +23,7 @@ export default defineConfig(({command}) => {
         ],
         manifestFilename: 'manifest.webmanifest',
         manifest: {
-          id: base,
+          id: './',
           name: 'SCA SERVICE',
           short_name: 'SCA SERVICE',
           description:
@@ -32,26 +32,26 @@ export default defineConfig(({command}) => {
           background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait',
-          start_url: base,
-          scope: base,
+          start_url: './',
+          scope: './',
           lang: 'en',
           dir: 'ltr',
           categories: ['auto', 'business', 'lifestyle', 'utilities'],
           icons: [
             {
-              src: 'pwa-192x192.png',
+              src: './pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-512x512.png',
+              src: './pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-maskable-512x512.png',
+              src: './pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

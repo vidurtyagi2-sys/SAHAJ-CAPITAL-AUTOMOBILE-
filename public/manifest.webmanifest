@@ -1,10 +1,10 @@
 {
-  "id": "/SAHAJ-CAPITAL-AUTOMOBILE/",
+  "id": "./",
   "name": "SCA SERVICE",
   "short_name": "SCA SERVICE",
   "description": "SCA SERVICE by SAHAJ CAPITAL AUTOMOBILE — Professional mobile-first bike and automobile service booking application for doorstep and workshop maintenance in Ghaziabad and NCR.",
-  "start_url": "/SAHAJ-CAPITAL-AUTOMOBILE/",
-  "scope": "/SAHAJ-CAPITAL-AUTOMOBILE/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#FFFFFF",
@@ -14,19 +14,19 @@
   "categories": ["auto", "business", "lifestyle", "utilities"],
   "icons": [
     {
-      "src": "pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -34,14 +34,14 @@
   ],
   "screenshots": [
     {
-      "src": "pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "SCA SERVICE Bike & Automobile Booking App"
     },
     {
-      "src": "pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "wide",
