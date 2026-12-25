@@ -30,10 +30,9 @@ import {
   where,
 } from 'firebase/firestore';
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(
-  /\/+$/,
-  ''
-);
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'https://sca-service-backend.onrender.com'
+).replace(/\/+$/, '');
 
 const STORAGE_KEY = 'sahaj_capital_automobile_bookings_v1';
 const PUSH_NOTIFICATIONS_KEY = 'sca_admin_push_notifications_v1';

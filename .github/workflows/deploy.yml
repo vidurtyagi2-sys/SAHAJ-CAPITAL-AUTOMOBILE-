@@ -30,6 +30,8 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build production bundle
+        env:
+          VITE_API_BASE_URL: https://sca-service-backend.onrender.com
         run: npm run build
 
       - name: Verify dist output
