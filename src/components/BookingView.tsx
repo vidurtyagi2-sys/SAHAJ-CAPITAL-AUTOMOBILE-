@@ -35,6 +35,11 @@ import { api } from '../config/api';
 import {
   loadRazorpayScript,
   getGoogleMapsLocationUrl,
+  savePendingPaymentDraft,
+  clearPendingPaymentDraft,
+  saveLastConfirmedBooking,
+  getLastConfirmedBooking,
+  clearLastConfirmedBooking,
   RazorpayOptions,
   RazorpayResponse,
 } from '../utils/razorpay';
@@ -68,7 +73,10 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [step, setStep] = useState<BookingStep>('location');
+  const [step, setStep] = useState<BookingStep>(() => {
+    const recovered = getLastConfirmedBooking(30 * 60 * 1000);
+    return recovered?.booking ? 'confirmed' : 'location';
+  });
 
   // Step 2: Mandatory Live Location State
   const [capturedLocation, setCapturedLocation] =
@@ -78,6 +86,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [manualAreaInput, setManualAreaInput] = useState('');
   const [showManualLocation, setShowManualLocation] = useState(false);
   const autoGpsAttemptedRef = useRef(false);
+  const isSubmittingRef = useRef(false);
 
   // Step 3: Ultra-Simple Customer & Vehicle Details Form
   const [customerName, setCustomerName] = useState(customerAccount?.name || '');
@@ -98,12 +107,15 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Step 4 & 5: Payment / Confirmation
+  // Step 4 & 5: Payment / Confirmation (auto-recovers recent invoice if mobile Chrome reloaded)
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingText, setProcessingText] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [confirmedBooking, setConfirmedBooking] =
-    useState<BookingRecord | null>(null);
+    useState<BookingRecord | null>(() => {
+      const recovered = getLastConfirmedBooking(30 * 60 * 1000);
+      return recovered?.booking || null;
+    });
 
   // Sync customer account details automatically
   useEffect(() => {
@@ -126,15 +138,28 @@ export const BookingView: React.FC<BookingViewProps> = ({
     }
   }, [initialPackageId]);
 
-  // Live mechanic update subscription on confirmation invoice screen
+  // Live mechanic update subscription on confirmation invoice screen (never downgrade Paid status)
   useEffect(() => {
     if (!confirmedBooking?.bookingId) return;
     const unsub = api.subscribeBookingById(
       confirmedBooking.bookingId,
       (fresh) => {
-        if (fresh) {
-          setConfirmedBooking((prev) => (prev ? { ...prev, ...fresh } : fresh));
-        }
+        if (!fresh) return;
+        setConfirmedBooking((prev) => {
+          if (!prev) return fresh;
+          const keepPaid =
+            prev.paymentStatus === 'Paid' || fresh.paymentStatus === 'Paid';
+          return {
+            ...prev,
+            ...fresh,
+            paymentStatus: keepPaid ? 'Paid' : fresh.paymentStatus,
+            paymentMethod: keepPaid
+              ? prev.paymentMethod || fresh.paymentMethod || 'Online (Razorpay)'
+              : fresh.paymentMethod || prev.paymentMethod,
+            paymentId: fresh.paymentId || prev.paymentId,
+            orderId: fresh.orderId || prev.orderId,
+          };
+        });
       }
     );
     return () => unsub();
@@ -356,8 +381,10 @@ export const BookingView: React.FC<BookingViewProps> = ({
     api.saveCustomerProfile(updated).catch(() => {});
   };
 
-  // Option 1: Pay Now via Razorpay (GST-inclusive total)
+  // Option 1: Pay Now via Razorpay (GST-inclusive total, crash-proof & instant Order ID confirmation)
   const handlePayNowRazorpay = async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     setPaymentError('');
     setIsProcessing(true);
     setProcessingText('Opening secure Razorpay checkout...');
@@ -401,7 +428,24 @@ export const BookingView: React.FC<BookingViewProps> = ({
       const serverGstAmount = order.gstAmount ?? gstBreakdown.gstAmount;
       const serverTotal = order.totalAmount ?? gstBreakdown.totalAmount;
 
+      // Save pending draft BEFORE opening Razorpay so UPI app switching never loses details
+      const baseBooking = buildBaseBookingFields(
+        bookingRef,
+        serverBase,
+        serverGstRate,
+        serverGstAmount,
+        serverTotal
+      );
+      savePendingPaymentDraft({
+        ...baseBooking,
+        orderId: order.orderId,
+        paymentStatus: 'Pending',
+        paymentMethod: 'Online (Razorpay)',
+      });
+
       setProcessingText('Waiting for payment completion...');
+
+      let handlerCompleted = false;
 
       await new Promise<void>((resolve, reject) => {
         const options: RazorpayOptions = {
@@ -423,15 +467,60 @@ export const BookingView: React.FC<BookingViewProps> = ({
             slotTime: time,
           },
           theme: { color: '#DC2626' },
-          handler: async (response: RazorpayResponse) => {
-            try {
-              setProcessingText('Confirming payment & generating Tax Invoice...');
-              const verifyRes = await api.verifyServicePaymentAndNotify({
-                razorpay_order_id: response.razorpay_order_id,
+          handler: (response: RazorpayResponse) => {
+            if (handlerCompleted) return;
+            handlerCompleted = true;
+
+            // 1. SYNCHRONOUSLY construct Paid booking with exact SRV- Order ID + Razorpay Payment ID
+            const paidBooking: BookingRecord = {
+              ...baseBooking,
+              bookingId: bookingRef,
+              paymentStatus: 'Paid',
+              paymentMethod: 'Online (Razorpay)',
+              paymentId: response.razorpay_payment_id,
+              orderId: response.razorpay_order_id || order.orderId,
+              paidAt: new Date().toISOString(),
+            };
+
+            // 2. IMMEDIATELY save locally for crash recovery (before ANY network call!)
+            saveLastConfirmedBooking(paidBooking, false);
+            clearPendingPaymentDraft();
+
+            // 3. IMMEDIATELY stop spinner & show Payment Success + Order ID + Tax Invoice on screen!
+            setConfirmedBooking(paidBooking);
+            setStep('confirmed');
+            setIsProcessing(false);
+            setProcessingText('');
+            setPaymentError('');
+            isSubmittingRef.current = false;
+
+            // Safe scroll after Checkout iframe teardown (avoids Android Chrome renderer crash)
+            if (typeof window !== 'undefined') {
+              window.requestAnimationFrame(() => {
+                try {
+                  window.scrollTo(0, 0);
+                } catch {
+                  // Ignore
+                }
+              });
+            }
+
+            resolve();
+
+            // 4. Persist booking to Firebase immediately in background so Admin sees it even if tab closes
+            Promise.resolve(onCreateBooking(paidBooking)).catch((saveErr) => {
+              console.error('Booking persistence warning:', saveErr);
+            });
+            syncSavedProfile();
+
+            // 5. Verify signature & trigger Email/SMS in background with automatic retry (never blocks customer slip)
+            void api
+              .verifyServicePaymentWithRetry({
+                razorpay_order_id: response.razorpay_order_id || order.orderId,
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_signature: response.razorpay_signature,
                 bookingRef,
-                customerName: customerName.trim(),
+                customerName: baseBooking.customerName,
                 customerEmail: cleanEmail,
                 customerPhone: cleanPhone,
                 bikeModel: vehicleModel.trim(),
@@ -444,74 +533,67 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 totalAmount: serverTotal,
                 slotDate: date,
                 slotTime: time,
-                address: address.trim(),
+                address: baseBooking.address,
                 locationMapUrl: mapUrl || undefined,
+              })
+              .then((verifyRes) => {
+                const finalId =
+                  verifyRes.bookingId || verifyRes.bookingRef || bookingRef;
+                const verifiedBooking: BookingRecord = {
+                  ...paidBooking,
+                  bookingId: finalId,
+                  baseAmount:
+                    verifyRes.invoice?.baseAmount ??
+                    verifyRes.baseAmount ??
+                    serverBase,
+                  gstRate:
+                    verifyRes.invoice?.gstRate ??
+                    verifyRes.gstRate ??
+                    serverGstRate,
+                  gstAmount:
+                    verifyRes.invoice?.gstAmount ??
+                    verifyRes.gstAmount ??
+                    serverGstAmount,
+                  totalAmount:
+                    verifyRes.invoice?.totalAmount ??
+                    verifyRes.totalAmount ??
+                    serverTotal,
+                };
+                saveLastConfirmedBooking(verifiedBooking, true);
+                setConfirmedBooking((prev) =>
+                  prev && prev.bookingId === paidBooking.bookingId
+                    ? { ...prev, ...verifiedBooking }
+                    : prev
+                );
+                if (finalId !== paidBooking.bookingId) {
+                  Promise.resolve(onCreateBooking(verifiedBooking)).catch(() => {});
+                }
+              })
+              .catch((verifyErr) => {
+                console.warn(
+                  'Background payment verification warning (booking already saved locally & in Firebase):',
+                  verifyErr
+                );
               });
-
-              const finalId =
-                verifyRes.bookingId || verifyRes.bookingRef || bookingRef;
-              const invoiceBase =
-                verifyRes.invoice?.baseAmount ??
-                verifyRes.baseAmount ??
-                serverBase;
-              const invoiceGstRate =
-                verifyRes.invoice?.gstRate ??
-                verifyRes.gstRate ??
-                serverGstRate;
-              const invoiceGstAmount =
-                verifyRes.invoice?.gstAmount ??
-                verifyRes.gstAmount ??
-                serverGstAmount;
-              const invoiceTotal =
-                verifyRes.invoice?.totalAmount ??
-                verifyRes.totalAmount ??
-                serverTotal;
-
-              const newBooking: BookingRecord = {
-                ...buildBaseBookingFields(
-                  finalId,
-                  invoiceBase,
-                  invoiceGstRate,
-                  invoiceGstAmount,
-                  invoiceTotal
-                ),
-                paymentStatus: 'Paid',
-                paymentMethod: 'Online (Razorpay)',
-                paymentId: response.razorpay_payment_id,
-                orderId: response.razorpay_order_id,
-                paidAt: new Date().toISOString(),
-              };
-
-              // Immediately stop spinner & show confirmation slip + GST invoice on screen (no auto-redirect)
-              setConfirmedBooking(newBooking);
-              setStep('confirmed');
-              setIsProcessing(false);
-              setProcessingText('');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-
-              // Persist booking & sync profile without delaying the slip display
-              Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
-                console.error('Booking persistence warning:', saveErr);
-              });
-              syncSavedProfile();
-              resolve();
-            } catch (err) {
-              reject(err);
-            }
           },
           modal: {
-            ondismiss: () =>
-              reject(new Error('Payment cancelled before completion.')),
+            ondismiss: () => {
+              if (!handlerCompleted) {
+                reject(new Error('Payment cancelled before completion.'));
+              }
+            },
           },
         };
 
         const rzp = new window.Razorpay!(options);
         rzp.on('payment.failed', (failureRes: any) => {
-          reject(
-            new Error(
-              failureRes?.error?.description || 'Payment failed. Please retry.'
-            )
-          );
+          if (!handlerCompleted) {
+            reject(
+              new Error(
+                failureRes?.error?.description || 'Payment failed. Please retry.'
+              )
+            );
+          }
         });
         rzp.open();
       });
@@ -524,11 +606,14 @@ export const BookingView: React.FC<BookingViewProps> = ({
     } finally {
       setIsProcessing(false);
       setProcessingText('');
+      isSubmittingRef.current = false;
     }
   };
 
   // Option 2: Book Now & Pay After Service (Pay Later)
   const handleBookPayLater = async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     setPaymentError('');
     setIsProcessing(true);
     setProcessingText('Generating your Order ID...');
@@ -588,11 +673,19 @@ export const BookingView: React.FC<BookingViewProps> = ({
         paymentMethod: 'Pay After Service',
       };
 
+      saveLastConfirmedBooking(newBooking, true);
+      clearPendingPaymentDraft();
       setConfirmedBooking(newBooking);
       setStep('confirmed');
       setIsProcessing(false);
       setProcessingText('');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.requestAnimationFrame(() => {
+        try {
+          window.scrollTo(0, 0);
+        } catch {
+          // Ignore
+        }
+      });
 
       Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
         console.error('Pay-later persistence warning:', saveErr);
@@ -602,6 +695,8 @@ export const BookingView: React.FC<BookingViewProps> = ({
       setPaymentError('Could not save your booking. Please try again.');
       setIsProcessing(false);
       setProcessingText('');
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -613,8 +708,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
       <TaxInvoiceView
         booking={confirmedBooking}
         smsQueuedNote
-        onTrackBooking={onTrackBooking}
+        onTrackBooking={(id, phone) => {
+          clearLastConfirmedBooking();
+          onTrackBooking(id, phone);
+        }}
         onBackToHome={() => {
+          clearLastConfirmedBooking();
           setConfirmedBooking(null);
           setStep('location');
           onBackToHome();

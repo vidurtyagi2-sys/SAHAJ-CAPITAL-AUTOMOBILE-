@@ -83,6 +83,31 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
           : 'py-6 sm:py-10 max-w-3xl mx-auto pb-12 text-black'
       }
     >
+      {/* Top Quick Navigation Bar (Hidden when printing) */}
+      {onBackToHome && !compactModal && (
+        <div className="print:hidden mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold text-neutral-900">
+            {isPaid ? (
+              <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
+            ) : (
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            )}
+            <span>
+              {isPaid ? 'Payment Successful' : 'Booking Confirmed'} · Order ID:{' '}
+              <span className="font-mono text-[#DC2626]">{booking.bookingId}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer self-start sm:self-auto"
+          >
+            <Home className="w-4 h-4" />
+            <span>Back to Home Page</span>
+          </button>
+        </div>
+      )}
+
       {/* Printable Formal Tax Invoice Sheet */}
       <div className="bg-white rounded-3xl border-2 border-neutral-900 overflow-hidden shadow-md print:border print:rounded-none print:shadow-none">
         {/* Formal Business Header */}
@@ -353,17 +378,18 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
               )}
             </div>
 
+            {onBackToHome && (
+              <button
+                type="button"
+                onClick={onBackToHome}
+                className="w-full min-h-[48px] px-5 py-2.5 rounded-xl border-2 border-neutral-900 bg-white hover:bg-neutral-900 hover:text-white text-neutral-900 font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Home className="w-4 h-4" />
+                <span>Back to Home Page</span>
+              </button>
+            )}
+
             <div className="flex flex-wrap items-center justify-center gap-2.5">
-              {onBackToHome && (
-                <button
-                  type="button"
-                  onClick={onBackToHome}
-                  className="min-h-[42px] px-5 py-2 rounded-xl border-2 border-neutral-300 hover:bg-neutral-100 text-black font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Home className="w-4 h-4" />
-                  <span>Back to Home</span>
-                </button>
-              )}
               {onClose && (
                 <button
                   type="button"

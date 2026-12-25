@@ -25,15 +25,26 @@ import {
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { CallIcon } from './CallIcon';
 
+// Cache a single AudioContext to avoid exhausting browser limits / crashing mobile Chrome tabs
+let sharedAudioContext: AudioContext | null = null;
+
 // Synthesize pleasant bell notification sound using Web Audio API
 export const playNotificationChime = () => {
   try {
+    if (typeof window === 'undefined') return;
     const AudioContextClass =
       window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
+
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioContextClass();
+    }
+    const ctx = sharedAudioContext;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
 
     // Tone 1: High crisp ding (880 Hz to 1174 Hz)

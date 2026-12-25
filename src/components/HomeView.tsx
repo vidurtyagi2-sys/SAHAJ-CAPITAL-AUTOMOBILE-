@@ -132,6 +132,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               src={VISUAL_ASSETS.heroBanner}
               alt="SAHAJ CAPITAL AUTOMOBILE professional mechanic servicing motorcycle"
               className="w-full h-full object-cover object-center"
+              eager
             />
           </div>
         </div>

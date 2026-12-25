@@ -11,6 +11,7 @@ import {
   INITIAL_MECHANICS,
 } from './siteConfig';
 import { rtdb, db } from '../firebase';
+import { fetchWithTimeout } from '../utils/razorpay';
 import {
   ref,
   set,
@@ -49,6 +50,28 @@ export interface BootstrapResponse {
   mechanics: MechanicRecord[];
   staffAccounts: StaffAccount[];
   socialLinks: SocialLinks;
+}
+
+export interface VerifyPaymentPayload {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+  bookingRef: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  bikeModel: string;
+  registrationNumber?: string;
+  serviceName: string;
+  packagePrice: number;
+  baseAmount?: number;
+  gstRate?: number;
+  gstAmount?: number;
+  totalAmount?: number;
+  slotDate: string;
+  slotTime: string;
+  address: string;
+  locationMapUrl?: string;
 }
 
 // Helpers for localStorage fallback
@@ -517,42 +540,37 @@ export const api = {
       isRead: false,
     };
 
-    // 1. DIRECT WRITE TO FIREBASE REALTIME DATABASE at bookings/{bookingId} & notifications/{alertId}
-    try {
-      if (rtdb) {
-        const cleanBooking = cleanForFirebase(newBooking);
-        const cleanAlert = cleanForFirebase(alert);
-        await Promise.all([
-          set(ref(rtdb, `bookings/${bookingId}`), cleanBooking),
-          set(ref(rtdb, `notifications/${alertId}`), cleanAlert),
-        ]);
-      }
-    } catch (err) {
-      console.error('Direct Firebase RTDB write error:', err);
-    }
+    const cleanBooking = cleanForFirebase(newBooking);
+    const cleanAlert = cleanForFirebase(alert);
 
-    // 2. Sync to Firestore (as backup/reporting)
-    try {
-      if (db && newBooking.bookingId) {
-        setDoc(
-          doc(db, 'bookings', newBooking.bookingId),
-          {
-            ...cleanForFirebase(newBooking),
-            firestoreSyncedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        ).catch(() => {});
-      }
-    } catch {
-      // Safe fallback
-    }
+    // 1. Write to Firebase RTDB + Firestore in parallel (fast, non-blocking fallback)
+    await Promise.allSettled([
+      rtdb ? set(ref(rtdb, `bookings/${bookingId}`), cleanBooking) : Promise.resolve(),
+      rtdb ? set(ref(rtdb, `notifications/${alertId}`), cleanAlert) : Promise.resolve(),
+      db && newBooking.bookingId
+        ? setDoc(
+            doc(db, 'bookings', newBooking.bookingId),
+            {
+              ...cleanBooking,
+              firestoreSyncedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          )
+        : Promise.resolve(),
+    ]);
 
-    // 3. Update localStorage cache
+    // 2. Keep localStorage cache lightweight (max 30 recent items so phone RAM/storage never bloats)
     const currentBookings = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
-    setLocalItem(STORAGE_KEY, [newBooking, ...currentBookings.filter((b) => b.bookingId !== bookingId)]);
+    setLocalItem(
+      STORAGE_KEY,
+      [newBooking, ...currentBookings.filter((b) => b.bookingId !== bookingId)].slice(0, 30)
+    );
 
     const currentAlerts = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
-    setLocalItem(PUSH_NOTIFICATIONS_KEY, [alert, ...currentAlerts.filter((n) => n.id !== alertId)]);
+    setLocalItem(
+      PUSH_NOTIFICATIONS_KEY,
+      [alert, ...currentAlerts.filter((n) => n.id !== alertId)].slice(0, 30)
+    );
 
     return { success: true, booking: newBooking, notification: alert };
   },
@@ -1058,11 +1076,15 @@ export const api = {
     gstAmount: number;
     totalAmount: number;
   }> {
-    const res = await fetch(`${API_BASE_URL}/api/service/create-order`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}/api/service/create-order`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      30000
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.orderId || !data?.keyId) {
       throw new Error(data?.error || 'Could not create Razorpay order.');
@@ -1096,12 +1118,15 @@ export const api = {
     totalAmount: number;
     smsQueued?: boolean;
   }> {
-    const res = await fetch(`${API_BASE_URL}/api/service/book-pay-later`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}/api/service/book-pay-later`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      25000
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !(data?.bookingId || data?.bookingRef)) {
       throw new Error(data?.error || 'Could not create pay-later booking.');
@@ -1109,27 +1134,7 @@ export const api = {
     return data;
   },
 
-  async verifyServicePaymentAndNotify(payload: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-    bookingRef: string;
-    customerName: string;
-    customerEmail: string;
-    customerPhone: string;
-    bikeModel: string;
-    registrationNumber?: string;
-    serviceName: string;
-    packagePrice: number;
-    baseAmount?: number;
-    gstRate?: number;
-    gstAmount?: number;
-    totalAmount?: number;
-    slotDate: string;
-    slotTime: string;
-    address: string;
-    locationMapUrl?: string;
-  }): Promise<{
+  async verifyServicePaymentAndNotify(payload: VerifyPaymentPayload): Promise<{
     success: boolean;
     verified: boolean;
     bookingId?: string;
@@ -1153,17 +1158,43 @@ export const api = {
     smsSent?: boolean;
     smsQueued?: boolean;
   }> {
-    const res = await fetch(`${API_BASE_URL}/api/service/verify-and-notify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}/api/service/verify-and-notify`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      30000
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.verified) {
       throw new Error(data?.error || 'Payment signature verification failed.');
     }
     return data;
+  },
+
+  // Retry wrapper for mobile network switches returning from UPI apps (GPay / PhonePe / Paytm)
+  async verifyServicePaymentWithRetry(
+    payload: VerifyPaymentPayload,
+    maxAttempts = 2
+  ) {
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.verifyServicePaymentAndNotify(payload);
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.toLowerCase().includes('signature verification failed')) {
+          throw err;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    }
+    throw lastErr;
   },
 
   // Save full assignedMechanic object in Firestore + RTDB and mark status as "Mechanic Assigned"

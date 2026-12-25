@@ -3,15 +3,15 @@
  * Modify prices, contact details, service packages, and vehicle lists from this single file.
  */
 
-import heroBikeImg from '../assets/images/hero_bike_service_1791269060642.jpg';
-import promoDoorstepImg from '../assets/images/promo_doorstep_service_1791269071729.jpg';
-import commuterBikeImg from '../assets/images/package_commuter_bike_1791269082629.jpg';
-import cruiserSportsImg from '../assets/images/package_cruiser_sports_bike_1791269093522.jpg';
-import splendorPlusImg from '../assets/images/hero_splendor_plus_1791401900869.jpg';
-import apacheRtrWhiteImg from '../assets/images/apache_rtr_white_1791402091869.jpg';
-import bulletClassic350Img from '../assets/images/bullet_classic_350_1791402449382.jpg';
-import jawaBobberImg from '../assets/images/jawa_bobber_bike_1791402466285.jpg';
-import ktmDukeYellowImg from '../assets/images/ktm_duke_yellow_1791402477936.jpg';
+import heroBikeImg from '../assets/images/hero_bike_service_1791269060642.webp';
+import promoDoorstepImg from '../assets/images/promo_doorstep_service_1791269071729.webp';
+import commuterBikeImg from '../assets/images/package_commuter_bike_1791269082629.webp';
+import cruiserSportsImg from '../assets/images/package_cruiser_sports_bike_1791269093522.webp';
+import splendorPlusImg from '../assets/images/hero_splendor_plus_1791401900869.webp';
+import apacheRtrWhiteImg from '../assets/images/apache_rtr_white_1791402091869.webp';
+import bulletClassic350Img from '../assets/images/bullet_classic_350_1791402449382.webp';
+import jawaBobberImg from '../assets/images/jawa_bobber_bike_1791402466285.webp';
+import ktmDukeYellowImg from '../assets/images/ktm_duke_yellow_1791402477936.webp';
 
 export const VISUAL_ASSETS = {
   heroBanner: heroBikeImg,

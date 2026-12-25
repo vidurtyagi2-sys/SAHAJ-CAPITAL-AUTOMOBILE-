@@ -58,6 +58,10 @@ import { LegalModal, LegalModalType } from './components/LegalModals';
 import { playNotificationChime } from './components/AdminPushNotificationSystem';
 import { CustomerAuthModal } from './components/CustomerAuthModal';
 import { api } from './config/api';
+import {
+  getLastConfirmedBooking,
+  clearLastConfirmedBooking,
+} from './utils/razorpay';
 
 type ActiveTab = 'home' | 'book' | 'track' | 'packages' | 'contact' | 'admin-login';
 
@@ -126,6 +130,15 @@ export default function App() {
 
   const [initialTrackId, setInitialTrackId] = useState('');
   const [initialTrackPhone, setInitialTrackPhone] = useState('');
+  const [recoveredBooking, setRecoveredBooking] = useState<BookingRecord | null>(
+    () => getLastConfirmedBooking(60 * 60 * 1000)?.booking || null
+  );
+
+  useEffect(() => {
+    if (activeTab === 'home') {
+      setRecoveredBooking(getLastConfirmedBooking(60 * 60 * 1000)?.booking || null);
+    }
+  }, [activeTab]);
 
   const handleCustomerLogout = () => {
     signOut(auth).catch(() => {});
@@ -242,89 +255,56 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const [bookings, setBookings] = useState<BookingRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback
-    }
-    return INITIAL_MOCK_BOOKINGS;
-  });
+  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_MOCK_BOOKINGS);
 
   useEffect(() => {
+    if (activeTab !== 'admin-login') return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(bookings));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(bookings.slice(0, 100)));
     } catch {
       // Ignore storage quota errors
     }
-  }, [bookings]);
+  }, [bookings, activeTab]);
 
-  const [mechanics, setMechanics] = useState<MechanicRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(MECHANICS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Ignore
-    }
-    return INITIAL_MECHANICS;
-  });
+  const [mechanics, setMechanics] = useState<MechanicRecord[]>(INITIAL_MECHANICS);
 
   useEffect(() => {
+    if (activeTab !== 'admin-login') return;
     try {
       localStorage.setItem(MECHANICS_STORAGE_KEY, JSON.stringify(mechanics));
     } catch {
       // Ignore
     }
-  }, [mechanics]);
+  }, [mechanics, activeTab]);
 
-  // Real-time Push Notifications for Admin Panel (Clean, no fake dummy leads)
+  // Real-time Push Notifications for Admin Panel (loaded only in Admin tab to save customer phone RAM)
   const [pushNotifications, setPushNotifications] = useState<
     BookingPushAlert[]
-  >(() => {
-    try {
-      const saved = localStorage.getItem(PUSH_NOTIFICATIONS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Ignore
-    }
-    return [];
-  });
+  >([]);
 
   useEffect(() => {
+    if (activeTab !== 'admin-login') return;
     try {
       localStorage.setItem(
         PUSH_NOTIFICATIONS_STORAGE_KEY,
-        JSON.stringify(pushNotifications)
+        JSON.stringify(pushNotifications.slice(0, 50))
       );
     } catch {
       // Ignore
     }
-  }, [pushNotifications]);
+  }, [pushNotifications, activeTab]);
 
   const [isPushingActive, setIsPushingActive] = useState<boolean>(false);
   const [latestActiveAlert, setLatestActiveAlert] =
     useState<BookingPushAlert | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  // 1. Initial server bootstrap synchronization
+  // 1 & 2. Admin-ONLY bootstrap, live WebSockets & sync polling
+  // Normal customer pages NEVER download the whole database or keep 3 heavy listeners in phone RAM!
   useEffect(() => {
+    if (activeTab !== 'admin-login') return;
     let isMounted = true;
+
     const loadInitialServerData = async () => {
       const data = await api.getBootstrap();
       if (!isMounted || !data) return;
@@ -344,18 +324,7 @@ export default function App() {
 
     loadInitialServerData();
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // 2. Real-time Firebase Realtime Database subscriptions:
-  // When ANY customer books on the live site from ANY phone or browser,
-  // the Admin Panel receives the booking instantly via WebSocket and rings the push alert chime!
-  useEffect(() => {
-    let isMounted = true;
-
-    // A. Realtime listener for bookings
+    // A. Realtime listener for bookings (Admin Portal only)
     const unsubBookings = api.subscribeBookings((freshBookings) => {
       if (!isMounted) return;
       if (Array.isArray(freshBookings) && freshBookings.length > 0) {
@@ -365,7 +334,6 @@ export default function App() {
             (b) => !prevIds.has(b.bookingId) && !b.isDeleted
           );
 
-          // Real customer booking arrived from another device!
           if (newArrivals.length > 0 && prev.length > 0) {
             playNotificationChime();
             setIsPushingActive(true);
@@ -411,7 +379,7 @@ export default function App() {
       }
     });
 
-    // B. Realtime listener for push notifications
+    // B. Realtime listener for push notifications (Admin Portal only)
     const unsubNotifs = api.subscribeNotifications((freshNotifs) => {
       if (!isMounted) return;
       if (Array.isArray(freshNotifs)) {
@@ -419,7 +387,7 @@ export default function App() {
       }
     });
 
-    // C. Realtime listener for mechanics
+    // C. Realtime listener for mechanics (Admin Portal only)
     const unsubMechs = api.subscribeMechanics((freshMechs) => {
       if (!isMounted) return;
       if (Array.isArray(freshMechs) && freshMechs.length > 0) {
@@ -427,7 +395,7 @@ export default function App() {
       }
     });
 
-    // D. Occasional sync check every 15s in case of temporary network interruption
+    // D. Occasional sync check every 30s in Admin Portal only
     const interval = setInterval(async () => {
       try {
         const [freshBookings, freshNotifs] = await Promise.all([
@@ -446,7 +414,7 @@ export default function App() {
       } catch {
         // Ignore network polling error
       }
-    }, 15000);
+    }, 30000);
 
     return () => {
       isMounted = false;
@@ -455,7 +423,7 @@ export default function App() {
       unsubMechs();
       clearInterval(interval);
     };
-  }, []);
+  }, [activeTab]);
 
   const handleRefreshLiveBookings = async () => {
     setIsRefreshing(true);
@@ -626,46 +594,24 @@ export default function App() {
   };
 
   const handleCreateBooking = async (newBooking: BookingRecord) => {
-    // 1. Post to persistent server
+    // Write straight to Firebase RTDB + Firestore (lightweight on customer phone — no AudioContext/Notification/full-list bloat!)
     const res = await api.createBooking(newBooking);
     const savedBooking = res?.booking || newBooking;
-    const alert = res?.notification;
 
-    // 2. Update client state
-    setBookings((prev) => [
-      savedBooking,
-      ...prev.filter((b) => b.bookingId !== savedBooking.bookingId),
-    ]);
-
-    if (alert) {
-      setPushNotifications((prev) => [
-        alert,
-        ...prev.filter((n) => n.id !== alert.id),
+    // Only keep in root state when Admin Portal is open
+    if (activeTab === 'admin-login') {
+      setBookings((prev) => [
+        savedBooking,
+        ...prev.filter((b) => b.bookingId !== savedBooking.bookingId),
       ]);
-      setLatestActiveAlert(alert);
-    }
-
-    setIsPushingActive(true);
-    playNotificationChime();
-
-    if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'granted'
-    ) {
-      try {
-        new Notification(`New Booking Received: ${savedBooking.customerName}`, {
-          body: `${savedBooking.brand} ${savedBooking.model} · ${savedBooking.service} (${savedBooking.time})`,
-          icon: '/favicon.ico',
-        });
-      } catch {
-        // Ignore
+      if (res?.notification) {
+        setPushNotifications((prev) => [
+          res.notification,
+          ...prev.filter((n) => n.id !== res.notification.id),
+        ]);
+        setLatestActiveAlert(res.notification);
       }
     }
-
-    setTimeout(() => {
-      setIsPushingActive(false);
-    }, 20000);
   };
 
   const handleUpdateBookingStatus = (
@@ -1059,6 +1005,40 @@ export default function App() {
 
       {/* MAIN CONTENT CONTAINER */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 md:pb-12">
+        {activeTab === 'home' && recoveredBooking && (
+          <div className="mt-4 p-3.5 rounded-2xl bg-green-50 border-2 border-green-500 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="text-xs font-bold text-green-900">
+              <span>
+                Recent booking saved:{' '}
+                <strong className="font-mono">{recoveredBooking.bookingId}</strong>
+                {recoveredBooking.paymentStatus === 'Paid'
+                  ? ' (PAID)'
+                  : ' (Pay After Service)'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleNavigateTab('book')}
+                className="px-3.5 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-extrabold cursor-pointer"
+              >
+                View Tax Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearLastConfirmedBooking();
+                  setRecoveredBooking(null);
+                }}
+                aria-label="Dismiss saved booking banner"
+                className="px-2 py-1 rounded-lg bg-white border border-green-300 text-xs font-bold text-green-900 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'home' && (
           <HomeView
             onNavigateTab={handleNavigateTab}
@@ -1096,6 +1076,7 @@ export default function App() {
             initialTrackBookingId={initialTrackId}
             initialTrackPhone={initialTrackPhone}
             onBookNew={() => handleNavigateTab('book')}
+            onBackToHome={() => handleNavigateTab('home')}
           />
         )}
 

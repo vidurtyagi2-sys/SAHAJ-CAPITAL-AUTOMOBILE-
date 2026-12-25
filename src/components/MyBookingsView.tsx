@@ -35,6 +35,7 @@ import { TaxInvoiceView } from './TaxInvoiceView';
 import {
   loadRazorpayScript,
   getGoogleMapsLocationUrl,
+  saveLastConfirmedBooking,
   RazorpayOptions,
   RazorpayResponse,
 } from '../utils/razorpay';
@@ -46,6 +47,7 @@ interface MyBookingsViewProps {
   initialTrackBookingId?: string;
   initialTrackPhone?: string;
   onBookNew: () => void;
+  onBackToHome?: () => void;
 }
 
 const getMechanicDisplay = (booking: BookingRecord) => {
@@ -69,6 +71,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   initialTrackBookingId = '',
   initialTrackPhone = '',
   onBookNew,
+  onBackToHome,
 }) => {
   const [showAuthModal, setShowAuthModal] = useState(false);
 
@@ -306,10 +309,56 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             bookingRef: booking.bookingId,
           },
           theme: { color: '#DC2626' },
-          handler: async (response: RazorpayResponse) => {
-            try {
-              const verifyRes = await api.verifyServicePaymentAndNotify({
-                razorpay_order_id: response.razorpay_order_id,
+          handler: (response: RazorpayResponse) => {
+            const updated: BookingRecord = {
+              ...booking,
+              paymentStatus: 'Paid',
+              paymentMethod: 'Online (Razorpay)',
+              paymentId: response.razorpay_payment_id,
+              orderId: response.razorpay_order_id || order.orderId,
+              baseAmount: serverBase,
+              gstRate: serverGstRate,
+              gstAmount: serverGstAmount,
+              totalAmount: serverTotal,
+              paidAt: new Date().toISOString(),
+            };
+
+            saveLastConfirmedBooking(updated, false);
+            setMyBookings((prev) =>
+              prev.map((b) =>
+                b.bookingId === booking.bookingId ? updated : b
+              )
+            );
+            if (trackedBooking?.bookingId === booking.bookingId) {
+              setTrackedBooking(updated);
+            }
+            setInvoiceBooking(updated);
+            setPayingBookingId(null);
+            setPayFeedback({
+              bookingId: booking.bookingId,
+              type: 'success',
+              message: `Payment received! ${booking.bookingId} is now marked as PAID.`,
+            });
+            resolve();
+
+            // Persist paid status to Firebase immediately in background
+            api
+              .markBookingPaid(booking.bookingId, {
+                paymentId: response.razorpay_payment_id,
+                orderId: response.razorpay_order_id || order.orderId,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
+              })
+              .catch((err) => {
+                console.error('markBookingPaid persistence warning:', err);
+              });
+
+            // Verify signature & trigger Email/SMS in background with retry
+            void api
+              .verifyServicePaymentWithRetry({
+                razorpay_order_id: response.razorpay_order_id || order.orderId,
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_signature: response.razorpay_signature,
                 bookingRef: booking.bookingId,
@@ -329,71 +378,38 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 slotTime: booking.time,
                 address: booking.address,
                 locationMapUrl: mapUrl || undefined,
+              })
+              .then((verifyRes) => {
+                const finalBase =
+                  verifyRes.invoice?.baseAmount ??
+                  verifyRes.baseAmount ??
+                  serverBase;
+                const finalGstRate =
+                  verifyRes.invoice?.gstRate ??
+                  verifyRes.gstRate ??
+                  serverGstRate;
+                const finalGstAmount =
+                  verifyRes.invoice?.gstAmount ??
+                  verifyRes.gstAmount ??
+                  serverGstAmount;
+                const finalTotal =
+                  verifyRes.invoice?.totalAmount ??
+                  verifyRes.totalAmount ??
+                  serverTotal;
+                saveLastConfirmedBooking(
+                  {
+                    ...updated,
+                    baseAmount: finalBase,
+                    gstRate: finalGstRate,
+                    gstAmount: finalGstAmount,
+                    totalAmount: finalTotal,
+                  },
+                  true
+                );
+              })
+              .catch((err) => {
+                console.warn('Background pending-payment verify warning:', err);
               });
-
-              const finalBase =
-                verifyRes.invoice?.baseAmount ??
-                verifyRes.baseAmount ??
-                serverBase;
-              const finalGstRate =
-                verifyRes.invoice?.gstRate ??
-                verifyRes.gstRate ??
-                serverGstRate;
-              const finalGstAmount =
-                verifyRes.invoice?.gstAmount ??
-                verifyRes.gstAmount ??
-                serverGstAmount;
-              const finalTotal =
-                verifyRes.invoice?.totalAmount ??
-                verifyRes.totalAmount ??
-                serverTotal;
-
-              const updated: BookingRecord = {
-                ...booking,
-                paymentStatus: 'Paid',
-                paymentMethod: 'Online (Razorpay)',
-                paymentId: response.razorpay_payment_id,
-                orderId: response.razorpay_order_id,
-                baseAmount: finalBase,
-                gstRate: finalGstRate,
-                gstAmount: finalGstAmount,
-                totalAmount: finalTotal,
-                paidAt: new Date().toISOString(),
-              };
-
-              setMyBookings((prev) =>
-                prev.map((b) =>
-                  b.bookingId === booking.bookingId ? updated : b
-                )
-              );
-              if (trackedBooking?.bookingId === booking.bookingId) {
-                setTrackedBooking(updated);
-              }
-              setInvoiceBooking(updated);
-              setPayingBookingId(null);
-              setPayFeedback({
-                bookingId: booking.bookingId,
-                type: 'success',
-                message: `Payment received! ${booking.bookingId} is now marked as PAID.`,
-              });
-
-              api
-                .markBookingPaid(booking.bookingId, {
-                  paymentId: response.razorpay_payment_id,
-                  orderId: response.razorpay_order_id,
-                  baseAmount: finalBase,
-                  gstRate: finalGstRate,
-                  gstAmount: finalGstAmount,
-                  totalAmount: finalTotal,
-                })
-                .catch((err) => {
-                  console.error('markBookingPaid persistence warning:', err);
-                });
-
-              resolve();
-            } catch (err) {
-              reject(err);
-            }
           },
           modal: {
             ondismiss: () =>
@@ -868,6 +884,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             <TaxInvoiceView
               booking={invoiceBooking}
               compactModal
+              onBackToHome={
+                onBackToHome
+                  ? () => {
+                      setInvoiceBooking(null);
+                      onBackToHome();
+                    }
+                  : undefined
+              }
               onClose={() => setInvoiceBooking(null)}
             />
           </div>

@@ -23,6 +23,18 @@
   </head>
   <body class="bg-neutral-50 text-black antialiased selection:bg-[#DC2626] selection:text-white">
     <div id="root"></div>
+    <script>
+      if ('serviceWorker' in navigator && /^(localhost|127\.0\.0\.1|ais-(dev|pre)-)/.test(location.hostname)) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          regs.forEach(function (r) { r.unregister(); });
+        }).catch(function () {});
+        if (window.caches && caches.keys) {
+          caches.keys().then(function (keys) {
+            keys.forEach(function (k) { caches.delete(k); });
+          }).catch(function () {});
+        }
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
