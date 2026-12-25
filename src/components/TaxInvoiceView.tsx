@@ -136,7 +136,7 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
               <span>
                 {isPaid
                   ? 'Payment verified successfully! Your Tax Invoice is ready below, and confirmation email/SMS are being delivered.'
-                  : 'Booking confirmed! Pay after service completion — you can pay online later on this exact Booking ID from My Bookings.'}
+                  : 'Booking confirmed! Pay after service completion — you can pay online later on this exact Booking ID from Track Booking.'}
               </span>
             </div>
           )}

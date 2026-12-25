@@ -592,7 +592,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             <span>LIVE TRACKING · INVOICE &amp; PAY PENDING</span>
           </span>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-black">
-            My Bookings &amp; Track Service
+            Track Booking
           </h1>
           <p className="text-sm text-neutral-700 font-medium mt-1">
             Track your mechanic live, download your GST invoice, or pay any pending balance online.

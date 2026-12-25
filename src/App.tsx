@@ -727,7 +727,7 @@ export default function App() {
                 : 'border-transparent hover:border-red-300'
             }`}
           >
-            My Bookings
+            Track Booking
           </button>
           <button
             type="button"
@@ -904,7 +904,7 @@ export default function App() {
                   }`}
                 >
                   <Compass className="w-4 h-4 text-black" />
-                  <span>My Bookings / Track</span>
+                  <span>Track Booking</span>
                 </button>
 
                 <button
