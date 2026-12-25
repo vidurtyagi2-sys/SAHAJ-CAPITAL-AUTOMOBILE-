@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   MapPin,
   Navigation,
@@ -77,6 +77,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [locationError, setLocationError] = useState('');
   const [manualAreaInput, setManualAreaInput] = useState('');
   const [showManualLocation, setShowManualLocation] = useState(false);
+  const autoGpsAttemptedRef = useRef(false);
 
   // Step 3: Ultra-Simple Customer & Vehicle Details Form
   const [customerName, setCustomerName] = useState(customerAccount?.name || '');
@@ -150,13 +151,18 @@ export const BookingView: React.FC<BookingViewProps> = ({
     [selectedPackageObj.price]
   );
 
-  // Automatically request GPS when logged in and on the location step
+  // Automatically request GPS once right after Customer Login
   useEffect(() => {
-    if (customerAccount && step === 'location' && !capturedLocation && !isLocating && !showManualLocation && !locationError) {
-      // Only auto-prompt once on mount via explicit button to be friendly across browsers,
-      // but keep a single prominent tap button ready right away.
+    if (
+      customerAccount &&
+      step === 'location' &&
+      !capturedLocation &&
+      !autoGpsAttemptedRef.current
+    ) {
+      autoGpsAttemptedRef.current = true;
+      handleCaptureGpsLocation();
     }
-  }, [customerAccount, step]);
+  }, [customerAccount, step, capturedLocation]);
 
   const handleCaptureGpsLocation = () => {
     setLocationError('');
@@ -171,17 +177,16 @@ export const BookingView: React.FC<BookingViewProps> = ({
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        let readableAddress = `Lat ${lat.toFixed(5)}, Lng ${lng.toFixed(5)}`;
+        const latitude = pos.coords.latitude;
+        const longitude = pos.coords.longitude;
+        const mapsLink = `https://www.google.com/maps?q=${latitude},${longitude}`;
+        let readableAddress = `Lat ${latitude.toFixed(5)}, Lon ${longitude.toFixed(5)}`;
 
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 5500);
           const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-              String(lat)
-            )}&lon=${encodeURIComponent(String(lng))}`,
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`,
             { signal: controller.signal }
           );
           clearTimeout(timer);
@@ -196,9 +201,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
         }
 
         const loc: CustomerLocation = {
-          lat,
-          lng,
+          latitude,
+          longitude,
+          lat: latitude,
+          lng: longitude,
           address: readableAddress,
+          mapsLink,
           source: 'gps',
           capturedAt: new Date().toISOString(),
         };
@@ -233,6 +241,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
     }
     const loc: CustomerLocation = {
       address: clean,
+      mapsLink: `https://www.google.com/maps?q=${encodeURIComponent(clean)}`,
       source: 'manual',
       capturedAt: new Date().toISOString(),
     };
@@ -358,10 +367,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
       .replace(/^(\+91|91|0)/, '');
     const cleanEmail = customerAccount?.email || '';
     const serviceNameLabel = `${selectedPackageObj.name} (${selectedPackageObj.ccCategory})`;
-    const mapUrl = getGoogleMapsLocationUrl(
-      capturedLocation?.lat,
-      capturedLocation?.lng
-    );
+    const mapUrl =
+      capturedLocation?.mapsLink ||
+      getGoogleMapsLocationUrl(
+        capturedLocation?.latitude ?? capturedLocation?.lat,
+        capturedLocation?.longitude ?? capturedLocation?.lng
+      );
 
     try {
       const sdkLoaded = await loadRazorpayScript();
@@ -527,10 +538,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
       .replace(/^(\+91|91|0)/, '');
     const cleanEmail = customerAccount?.email || '';
     const serviceNameLabel = `${selectedPackageObj.name} (${selectedPackageObj.ccCategory})`;
-    const mapUrl = getGoogleMapsLocationUrl(
-      capturedLocation?.lat,
-      capturedLocation?.lng
-    );
+    const mapUrl =
+      capturedLocation?.mapsLink ||
+      getGoogleMapsLocationUrl(
+        capturedLocation?.latitude ?? capturedLocation?.lat,
+        capturedLocation?.longitude ?? capturedLocation?.lng
+      );
 
     let finalBookingRef = `SRV-${Date.now()}`;
     let serverBase = gstBreakdown.baseAmount;
@@ -665,10 +678,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
   ];
   const currentIdx = stepsList.findIndex((s) => s.key === step);
 
-  const mapPreviewUrl = getGoogleMapsLocationUrl(
-    capturedLocation?.lat,
-    capturedLocation?.lng
-  );
+  const mapPreviewUrl =
+    capturedLocation?.mapsLink ||
+    getGoogleMapsLocationUrl(
+      capturedLocation?.latitude ?? capturedLocation?.lat,
+      capturedLocation?.longitude ?? capturedLocation?.lng
+    );
 
   return (
     <div className="py-5 sm:py-8 max-w-2xl mx-auto pb-12 text-black space-y-5">

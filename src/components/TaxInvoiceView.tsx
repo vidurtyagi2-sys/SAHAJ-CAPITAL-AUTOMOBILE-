@@ -53,10 +53,12 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
     .replace(/\D/g, '')
     .slice(-10);
 
-  const mapUrl = getGoogleMapsLocationUrl(
-    booking.customerLocation?.lat,
-    booking.customerLocation?.lng
-  );
+  const mapUrl =
+    booking.customerLocation?.mapsLink ||
+    getGoogleMapsLocationUrl(
+      booking.customerLocation?.latitude ?? booking.customerLocation?.lat,
+      booking.customerLocation?.longitude ?? booking.customerLocation?.lng
+    );
 
   const whatsappText = encodeURIComponent(
     `Hello ${BUSINESS_CONFIG.name},\n\n` +

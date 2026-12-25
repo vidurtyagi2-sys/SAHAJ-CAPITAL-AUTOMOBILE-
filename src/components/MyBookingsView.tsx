@@ -16,6 +16,7 @@ import {
   CreditCard,
   FileText,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -50,7 +51,10 @@ interface MyBookingsViewProps {
 const getMechanicDisplay = (booking: BookingRecord) => {
   const name = booking.assignedMechanic?.name || booking.assignedMechanicName;
   const phoneRaw =
-    booking.assignedMechanic?.phone || booking.assignedMechanicPhone || '';
+    booking.assignedMechanic?.phone ||
+    (booking.assignedMechanic as unknown as { phoneNumber?: string })?.phoneNumber ||
+    booking.assignedMechanicPhone ||
+    '';
   const phone = phoneRaw.replace(/\D/g, '').slice(-10);
   const experience = booking.assignedMechanic?.experience;
   const note = booking.assignedMechanic?.note;
@@ -81,6 +85,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   // Logged-in customer live bookings list
   const [myBookings, setMyBookings] = useState<BookingRecord[]>([]);
   const [loadingAccountBookings, setLoadingAccountBookings] = useState(false);
+  const [isRefreshingLive, setIsRefreshingLive] = useState(false);
 
   // Pay Pending Amount + Invoice modal state
   const [payingBookingId, setPayingBookingId] = useState<string | null>(null);
@@ -104,6 +109,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         .then((found) => {
           if (found && !found.isDeleted) {
             setTrackedBooking(found);
+            setTrackedBookingId(found.bookingId);
           } else {
             setSearchError(
               'No active booking found matching that Booking ID and Mobile Number.'
@@ -117,7 +123,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   }, [initialTrackBookingId, initialTrackPhone]);
 
-  // Live Firestore onSnapshot subscription for tracked booking
+  // Live merged RTDB + Firestore subscription for tracked booking
   useEffect(() => {
     if (!trackedBookingId) return;
     const unsub = api.subscribeBookingById(trackedBookingId, (fresh) => {
@@ -128,9 +134,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     return () => unsub();
   }, [trackedBookingId]);
 
-  // Live Firestore onSnapshot + RTDB fallback for logged-in customer's bookings
+  // Live merged RTDB + Firestore subscription for logged-in customer's bookings
   useEffect(() => {
-    if (!customerAccount?.email) {
+    if (!customerAccount?.email && !customerAccount?.phoneNumber) {
       setMyBookings([]);
       return;
     }
@@ -139,7 +145,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     let active = true;
 
     api
-      .getCustomerBookings(customerAccount.email, customerAccount.id)
+      .getCustomerBookings(
+        customerAccount.email,
+        customerAccount.id,
+        customerAccount.phoneNumber
+      )
       .then((initial) => {
         if (!active) return;
         const activeOnly = initial.filter((b) => !b.isDeleted);
@@ -151,20 +161,61 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         if (active) setLoadingAccountBookings(false);
       });
 
-    const unsubFs = api.subscribeCustomerBookingsFirestore(
+    const unsubLive = api.subscribeCustomerBookings(
       customerAccount.email,
+      customerAccount.id,
       (freshList) => {
         if (!active) return;
         setMyBookings(freshList.filter((b) => !b.isDeleted));
         setLoadingAccountBookings(false);
-      }
+      },
+      customerAccount.phoneNumber
     );
 
     return () => {
       active = false;
-      unsubFs();
+      unsubLive();
     };
-  }, [customerAccount?.email, customerAccount?.id]);
+  }, [
+    customerAccount?.email,
+    customerAccount?.id,
+    customerAccount?.phoneNumber,
+  ]);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshingLive(true);
+    try {
+      const tasks: Promise<void>[] = [];
+      if (trackedBooking && (trackPhone || trackedBooking.phoneNumber)) {
+        tasks.push(
+          api
+            .findBookingByIdAndPhone(
+              trackedBooking.bookingId,
+              trackPhone || trackedBooking.phoneNumber
+            )
+            .then((fresh) => {
+              if (fresh && !fresh.isDeleted) setTrackedBooking(fresh);
+            })
+        );
+      }
+      if (customerAccount?.email || customerAccount?.phoneNumber) {
+        tasks.push(
+          api
+            .getCustomerBookings(
+              customerAccount.email,
+              customerAccount.id,
+              customerAccount.phoneNumber
+            )
+            .then((freshList) => {
+              setMyBookings(freshList.filter((b) => !b.isDeleted));
+            })
+        );
+      }
+      await Promise.allSettled(tasks);
+    } finally {
+      setIsRefreshingLive(false);
+    }
+  };
 
   const handleTrackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,10 +255,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   // Pay Pending Amount later on the EXACT same Booking ID
   const handlePayPendingAmount = async (booking: BookingRecord) => {
     const gst = calculateServiceGst(booking.baseAmount ?? booking.packagePrice);
-    const mapUrl = getGoogleMapsLocationUrl(
-      booking.customerLocation?.lat,
-      booking.customerLocation?.lng
-    );
+    const mapUrl =
+      booking.customerLocation?.mapsLink ||
+      getGoogleMapsLocationUrl(
+        booking.customerLocation?.latitude ?? booking.customerLocation?.lat,
+        booking.customerLocation?.longitude ?? booking.customerLocation?.lng
+      );
 
     setPayingBookingId(booking.bookingId);
     setPayFeedback(null);
@@ -721,10 +774,23 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       {/* Live Tracked Booking Result */}
       {trackedBooking && (
         <div className="space-y-2">
-          <h3 className="text-sm font-extrabold text-black flex items-center gap-1.5 px-1">
-            <Clock className="w-4 h-4 text-[#DC2626]" />
-            <span>Tracked Booking (Live Updates Active)</span>
-          </h3>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h3 className="text-sm font-extrabold text-black flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-[#DC2626]" />
+              <span>Tracked Booking (Live Updates Active)</span>
+            </h3>
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isRefreshingLive}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-neutral-300 text-xs font-extrabold text-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#DC2626] ${isRefreshingLive ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
           {renderBookingCard(trackedBooking)}
         </div>
       )}
@@ -732,14 +798,28 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       {/* Logged-In Customer's Bookings List */}
       {customerAccount && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-base sm:text-lg font-extrabold text-black flex items-center gap-2">
-              <ClipboardList className="w-5 h-5 text-[#DC2626]" />
-              <span>All Bookings for {customerAccount.email}</span>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-base sm:text-lg font-extrabold text-black flex items-center gap-2 min-w-0">
+              <ClipboardList className="w-5 h-5 text-[#DC2626] shrink-0" />
+              <span className="truncate">All Bookings for {customerAccount.email}</span>
             </h2>
-            <span className="text-xs font-bold text-neutral-600">
-              {myBookings.length} booking{myBookings.length === 1 ? '' : 's'}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-bold text-neutral-600">
+                {myBookings.length} booking{myBookings.length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshingLive}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-neutral-300 text-xs font-extrabold text-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                title="Refresh booking status"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#DC2626] ${isRefreshingLive ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            </div>
           </div>
 
           {loadingAccountBookings ? (

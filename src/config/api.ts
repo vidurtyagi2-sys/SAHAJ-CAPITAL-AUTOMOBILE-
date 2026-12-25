@@ -24,6 +24,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   setDoc,
@@ -92,6 +93,126 @@ function snapshotToArray<T>(snapshotVal: unknown): T[] {
   }
   return [];
 }
+
+const normalizeEmail = (email?: string): string =>
+  typeof email === 'string' ? email.trim().toLowerCase() : '';
+
+const normalizePhone = (phone?: string): string =>
+  typeof phone === 'string' ? phone.replace(/\D/g, '').slice(-10) : '';
+
+const isAdvancedStatus = (status?: BookingStatus): boolean =>
+  status === 'In Progress' || status === 'Completed' || status === 'Cancelled';
+
+const getMechanicTimestamp = (b: BookingRecord): number => {
+  const raw = b.assignedMechanic?.assignedAt;
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const hasMechanicInfo = (b: BookingRecord): boolean =>
+  Boolean(b.assignedMechanic?.name || b.assignedMechanicName);
+
+// Merge two copies of the same booking (e.g. RTDB + Firestore) without losing mechanic or payment updates
+function mergeBookingRecords(a: BookingRecord, b: BookingRecord): BookingRecord {
+  const aMechTs = getMechanicTimestamp(a);
+  const bMechTs = getMechanicTimestamp(b);
+  const aHasMech = hasMechanicInfo(a);
+  const bHasMech = hasMechanicInfo(b);
+
+  // Pick the base with the richest/newest mechanic info
+  let primary = b;
+  let secondary = a;
+  if (aHasMech && !bHasMech) {
+    primary = a;
+    secondary = b;
+  } else if (aHasMech && bHasMech && aMechTs > bMechTs) {
+    primary = a;
+    secondary = b;
+  }
+
+  const assignedMechanic: AssignedMechanic | undefined =
+    aMechTs > bMechTs
+      ? a.assignedMechanic || b.assignedMechanic
+      : b.assignedMechanic || a.assignedMechanic;
+
+  const isPaid = a.paymentStatus === 'Paid' || b.paymentStatus === 'Paid';
+  const paymentSource = b.paymentStatus === 'Paid' ? b : a;
+
+  const mergedStatus: BookingStatus = (() => {
+    if (isAdvancedStatus(primary.status)) return primary.status;
+    if (isAdvancedStatus(secondary.status)) return secondary.status;
+    if (assignedMechanic?.name || primary.assignedMechanicName || secondary.assignedMechanicName) {
+      if (
+        !primary.status ||
+        primary.status === 'New' ||
+        primary.status === 'Confirmed' ||
+        primary.status === 'Assigned'
+      ) {
+        return 'Mechanic Assigned';
+      }
+    }
+    return primary.status || secondary.status;
+  })();
+
+  return {
+    ...secondary,
+    ...primary,
+    assignedMechanic,
+    assignedMechanicId: primary.assignedMechanicId || secondary.assignedMechanicId,
+    assignedMechanicName:
+      assignedMechanic?.name ||
+      primary.assignedMechanicName ||
+      secondary.assignedMechanicName,
+    assignedMechanicPhone:
+      assignedMechanic?.phone ||
+      primary.assignedMechanicPhone ||
+      secondary.assignedMechanicPhone,
+    paymentStatus: isPaid ? 'Paid' : primary.paymentStatus || secondary.paymentStatus,
+    paymentMethod: isPaid
+      ? paymentSource.paymentMethod || 'Online (Razorpay)'
+      : primary.paymentMethod || secondary.paymentMethod,
+    paymentId: isPaid
+      ? paymentSource.paymentId || primary.paymentId || secondary.paymentId
+      : primary.paymentId || secondary.paymentId,
+    paidAt: isPaid
+      ? paymentSource.paidAt || primary.paidAt || secondary.paidAt
+      : primary.paidAt || secondary.paidAt,
+    status: mergedStatus,
+  };
+}
+
+function mergeBookingLists(...lists: BookingRecord[][]): BookingRecord[] {
+  const map = new Map<string, BookingRecord>();
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item?.bookingId) continue;
+      const key = item.bookingId.toUpperCase();
+      const existing = map.get(key);
+      map.set(key, existing ? mergeBookingRecords(existing, item) : item);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    (b.bookingId || '').localeCompare(a.bookingId || '')
+  );
+}
+
+function matchesCustomerBooking(
+  b: BookingRecord,
+  email?: string,
+  customerId?: string,
+  phoneNumber?: string
+): boolean {
+  const cleanEmail = normalizeEmail(email);
+  const cleanPhone = normalizePhone(phoneNumber);
+  if (customerId && b.customerId && b.customerId === customerId) return true;
+  if (cleanEmail && normalizeEmail(b.customerEmail) === cleanEmail) return true;
+  if (cleanPhone.length === 10 && normalizePhone(b.phoneNumber) === cleanPhone) {
+    return true;
+  }
+  return false;
+}
+
 
 export const api = {
   // Bootstrap initial state: fetches directly from Firebase Realtime Database
@@ -263,33 +384,52 @@ export const api = {
     return { success: true, customer };
   },
 
-  // Get customer specific bookings from Firebase Realtime Database
+  // Get customer specific bookings merged across Firebase RTDB, Firestore, and local cache
   async getCustomerBookings(
     email?: string,
-    customerId?: string
+    customerId?: string,
+    phoneNumber?: string
   ): Promise<BookingRecord[]> {
+    const cleanEmail = normalizeEmail(email);
+    const rtdbList: BookingRecord[] = [];
+    const fsList: BookingRecord[] = [];
+
     try {
       if (rtdb) {
         const snap = await get(ref(rtdb, 'bookings'));
         if (snap.exists()) {
           const all = snapshotToArray<BookingRecord>(snap.val());
-          return all.filter((b) => {
-            if (customerId && b.customerId === customerId) return true;
-            if (email && b.customerEmail?.toLowerCase() === email.toLowerCase()) return true;
-            return false;
-          });
+          rtdbList.push(
+            ...all.filter((b) =>
+              matchesCustomerBooking(b, cleanEmail, customerId, phoneNumber)
+            )
+          );
         }
       }
     } catch (err) {
       console.warn('Firebase RTDB getCustomerBookings error:', err);
     }
 
-    const all = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
-    return all.filter((b) => {
-      if (customerId && b.customerId === customerId) return true;
-      if (email && b.customerEmail?.toLowerCase() === email.toLowerCase()) return true;
-      return false;
-    });
+    try {
+      if (db && cleanEmail) {
+        const q = query(
+          collection(db, 'bookings'),
+          where('customerEmail', '==', cleanEmail)
+        );
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          fsList.push(d.data() as BookingRecord);
+        });
+      }
+    } catch (err) {
+      console.warn('Firestore getCustomerBookings error:', err);
+    }
+
+    const localMatches = getLocalItem<BookingRecord[]>(STORAGE_KEY, []).filter((b) =>
+      matchesCustomerBooking(b, cleanEmail, customerId, phoneNumber)
+    );
+
+    return mergeBookingLists(localMatches, fsList, rtdbList);
   },
 
   // Get all bookings (admin view) from Firebase Realtime Database
@@ -326,9 +466,9 @@ export const api = {
     const newBooking: BookingRecord = {
       bookingId,
       customerId: booking.customerId,
-      customerName: booking.customerName || 'Customer',
-      customerEmail: booking.customerEmail,
-      phoneNumber: booking.phoneNumber || '',
+      customerName: (booking.customerName || 'Customer').trim(),
+      customerEmail: normalizeEmail(booking.customerEmail) || undefined,
+      phoneNumber: normalizePhone(booking.phoneNumber) || booking.phoneNumber || '',
       vehicleType: booking.vehicleType || 'Motorcycle',
       brand: booking.brand || 'Vehicle',
       model: booking.model || 'Model',
@@ -441,42 +581,84 @@ export const api = {
     return true;
   },
 
-  // Assign mechanic to booking in Firebase Realtime Database
+  // Assign mechanic to booking in BOTH Firebase RTDB and Firestore (with full assignedMechanic object)
   async assignMechanic(bookingId: string, mechanicId: string): Promise<boolean> {
-    const mechanics = getLocalItem<MechanicRecord[]>(MECHANICS_KEY, INITIAL_MECHANICS);
+    let mechanics = getLocalItem<MechanicRecord[]>(MECHANICS_KEY, INITIAL_MECHANICS);
+    if (!mechanics.find((m) => m.id === mechanicId) && rtdb) {
+      try {
+        const mechSnap = await get(ref(rtdb, 'mechanics'));
+        if (mechSnap.exists()) {
+          const remoteMechs = snapshotToArray<MechanicRecord>(mechSnap.val());
+          if (remoteMechs.length > 0) mechanics = remoteMechs;
+        }
+      } catch {
+        // Fallback to local mechanics
+      }
+    }
     const mech = mechanics.find((m) => m.id === mechanicId);
 
-    const updates: Partial<BookingRecord> = {
-      assignedMechanicId: mech ? mech.id : undefined,
-      assignedMechanicName: mech ? mech.name : undefined,
-      assignedMechanicPhone: mech ? mech.phoneNumber : undefined,
-    };
+    const assignedMechanicObj: AssignedMechanic | undefined = mech
+      ? cleanForFirebase({
+          name: mech.name.trim(),
+          phone: normalizePhone(mech.phoneNumber) || mech.phoneNumber.trim(),
+          experience: mech.experienceYears?.trim() || undefined,
+          assignedAt: new Date().toISOString(),
+        })
+      : undefined;
 
+    let currentStatus: BookingStatus = 'Confirmed';
     try {
       if (rtdb && bookingId) {
         const snap = await get(ref(rtdb, `bookings/${bookingId}`));
-        const currentData = snap.exists() ? snap.val() : null;
-        const currentStatus = currentData?.status || 'New';
-        const newStatus = mech && (currentStatus === 'New' || currentStatus === 'Confirmed') ? 'Assigned' : currentStatus;
-
-        await update(ref(rtdb, `bookings/${bookingId}`), cleanForFirebase({
-          ...updates,
-          status: newStatus,
-        }));
+        if (snap.exists() && snap.val()?.status) {
+          currentStatus = snap.val().status as BookingStatus;
+        }
       }
-    } catch (err) {
-      console.warn('Firebase RTDB assignMechanic error:', err);
+    } catch {
+      // Ignore
     }
+
+    const nextStatus: BookingStatus = mech
+      ? isAdvancedStatus(currentStatus)
+        ? currentStatus
+        : 'Mechanic Assigned'
+      : currentStatus;
+
+    const patch = mech
+      ? cleanForFirebase({
+          assignedMechanic: assignedMechanicObj,
+          assignedMechanicId: mech.id,
+          assignedMechanicName: assignedMechanicObj!.name,
+          assignedMechanicPhone: assignedMechanicObj!.phone,
+          status: nextStatus,
+        })
+      : {
+          assignedMechanic: null,
+          assignedMechanicId: null,
+          assignedMechanicName: null,
+          assignedMechanicPhone: null,
+          status: nextStatus,
+        };
+
+    await Promise.allSettled([
+      rtdb && bookingId
+        ? update(ref(rtdb, `bookings/${bookingId}`), patch)
+        : Promise.resolve(),
+      db && bookingId
+        ? setDoc(doc(db, 'bookings', bookingId), patch, { merge: true })
+        : Promise.resolve(),
+    ]);
 
     const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
     const updated = current.map((b) => {
       if (b.bookingId === bookingId) {
         return {
           ...b,
+          assignedMechanic: assignedMechanicObj,
           assignedMechanicId: mech ? mech.id : undefined,
-          assignedMechanicName: mech ? mech.name : undefined,
-          assignedMechanicPhone: mech ? mech.phoneNumber : undefined,
-          status: mech && (b.status === 'New' || b.status === 'Confirmed') ? 'Assigned' : b.status,
+          assignedMechanicName: assignedMechanicObj ? assignedMechanicObj.name : undefined,
+          assignedMechanicPhone: assignedMechanicObj ? assignedMechanicObj.phone : undefined,
+          status: mech && !isAdvancedStatus(b.status) ? ('Mechanic Assigned' as BookingStatus) : b.status,
         };
       }
       return b;
@@ -485,7 +667,9 @@ export const api = {
 
     const notifs = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
     const updatedNotifs = notifs.map((n) =>
-      n.bookingId === bookingId ? { ...n, assignedMechanicName: mech ? mech.name : undefined } : n
+      n.bookingId === bookingId
+        ? { ...n, assignedMechanicName: mech ? mech.name : undefined }
+        : n
     );
     setLocalItem(PUSH_NOTIFICATIONS_KEY, updatedNotifs);
 
@@ -989,33 +1173,52 @@ export const api = {
   ): Promise<boolean> {
     const cleanedMechanic: AssignedMechanic = cleanForFirebase({
       name: mechanic.name.trim(),
-      phone: mechanic.phone.replace(/\D/g, '').slice(-10) || mechanic.phone.trim(),
+      phone: normalizePhone(mechanic.phone) || mechanic.phone.trim(),
       experience: mechanic.experience?.trim() || undefined,
       note: mechanic.note?.trim() || undefined,
       assignedAt: mechanic.assignedAt || new Date().toISOString(),
     });
 
+    const localMatch = getLocalItem<BookingRecord[]>(STORAGE_KEY, []).find(
+      (b) => b.bookingId === bookingId
+    );
+    let currentStatus: BookingStatus | undefined = localMatch?.status;
+    if (rtdb && bookingId) {
+      try {
+        const snap = await get(ref(rtdb, `bookings/${bookingId}`));
+        if (snap.exists() && snap.val()?.status) {
+          currentStatus = snap.val().status as BookingStatus;
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    const nextStatus: BookingStatus = isAdvancedStatus(currentStatus)
+      ? currentStatus!
+      : 'Mechanic Assigned';
+
     const patch = {
       assignedMechanic: cleanedMechanic,
       assignedMechanicName: cleanedMechanic.name,
       assignedMechanicPhone: cleanedMechanic.phone,
-      status: 'Mechanic Assigned' as BookingStatus,
+      status: nextStatus,
     };
 
-    try {
-      if (db && bookingId) {
-        await setDoc(doc(db, 'bookings', bookingId), patch, { merge: true });
-      }
-    } catch (err) {
-      console.warn('Firestore assignMechanicDetails error:', err);
-    }
+    const [fsRes, rtdbRes] = await Promise.allSettled([
+      db && bookingId
+        ? setDoc(doc(db, 'bookings', bookingId), patch, { merge: true })
+        : Promise.resolve(),
+      rtdb && bookingId
+        ? update(ref(rtdb, `bookings/${bookingId}`), patch)
+        : Promise.resolve(),
+    ]);
 
-    try {
-      if (rtdb && bookingId) {
-        await update(ref(rtdb, `bookings/${bookingId}`), patch);
-      }
-    } catch (err) {
-      console.warn('RTDB assignMechanicDetails error:', err);
+    if (fsRes.status === 'rejected') {
+      console.warn('Firestore assignMechanicDetails error:', fsRes.reason);
+    }
+    if (rtdbRes.status === 'rejected') {
+      console.warn('RTDB assignMechanicDetails error:', rtdbRes.reason);
     }
 
     const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
@@ -1037,7 +1240,7 @@ export const api = {
     return true;
   },
 
-  // Save/load customer profile (no raw passwords!) in Firestore
+  // Save/load customer profile (no raw passwords!) in Firestore + RTDB (parallel + short timeout so login never hangs)
   async saveCustomerProfile(profile: CustomerAccount): Promise<void> {
     const docId = profile.id || profile.email.trim().toLowerCase();
     const sanitized = cleanForFirebase({
@@ -1048,88 +1251,175 @@ export const api = {
       address: profile.address || undefined,
       loggedInAt: profile.loggedInAt,
     });
-    try {
-      if (db && docId) {
-        await setDoc(doc(db, 'customers', docId), sanitized, { merge: true });
-      }
-    } catch {
-      // Safe fallback
-    }
-    try {
-      if (rtdb && docId) {
-        await set(ref(rtdb, `customers/${docId}`), sanitized);
-      }
-    } catch {
-      // Safe fallback
-    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), ms);
+        promise
+          .then((val) => {
+            clearTimeout(timer);
+            resolve(val);
+          })
+          .catch((err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+      });
+
+    await Promise.allSettled([
+      db && docId
+        ? withTimeout(
+            setDoc(doc(db, 'customers', docId), sanitized, { merge: true }),
+            5000
+          )
+        : Promise.resolve(),
+      rtdb && docId
+        ? withTimeout(set(ref(rtdb, `customers/${docId}`), sanitized), 5000)
+        : Promise.resolve(),
+    ]);
   },
 
   async getCustomerProfile(uid: string): Promise<Partial<CustomerAccount> | null> {
-    try {
-      if (db && uid) {
-        const snap = await getDoc(doc(db, 'customers', uid));
-        if (snap.exists()) {
-          return snap.data() as Partial<CustomerAccount>;
-        }
-      }
-    } catch {
-      // Safe fallback
-    }
-    return null;
+    if (!uid) return null;
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), ms);
+        promise
+          .then((val) => {
+            clearTimeout(timer);
+            resolve(val);
+          })
+          .catch((err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+      });
+
+    const [rtdbRes, fsRes] = await Promise.allSettled([
+      rtdb
+        ? withTimeout(get(ref(rtdb, `customers/${uid}`)), 4000).then((snap) =>
+            snap.exists() ? (snap.val() as Partial<CustomerAccount>) : null
+          )
+        : Promise.resolve(null),
+      db
+        ? withTimeout(getDoc(doc(db, 'customers', uid)), 4000).then((snap) =>
+            snap.exists() ? (snap.data() as Partial<CustomerAccount>) : null
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const fromRtdb = rtdbRes.status === 'fulfilled' ? rtdbRes.value : null;
+    const fromFs = fsRes.status === 'fulfilled' ? fsRes.value : null;
+
+    if (!fromRtdb && !fromFs) return null;
+    return {
+      name: fromFs?.name || fromRtdb?.name,
+      email: fromFs?.email || fromRtdb?.email,
+      phoneNumber: fromFs?.phoneNumber || fromRtdb?.phoneNumber,
+      address: fromFs?.address || fromRtdb?.address,
+    };
   },
 
-  // Guest booking lookup by Booking ID (SRV-...) + Mobile Number
+  // Guest booking lookup by Booking ID (SRV-...) + Mobile Number (checks Firestore + RTDB + case-insensitive fallback)
   async findBookingByIdAndPhone(
     bookingId: string,
     phone: string
   ): Promise<BookingRecord | null> {
     const cleanId = bookingId.trim();
-    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+    const upperId = cleanId.toUpperCase();
+    const cleanPhone = normalizePhone(phone);
     if (!cleanId || cleanPhone.length !== 10) return null;
 
+    const candidateIds = Array.from(new Set([upperId, cleanId]));
     const matches = (b: BookingRecord | null | undefined) => {
       if (!b) return false;
-      const bPhone = String(b.phoneNumber || '').replace(/\D/g, '').slice(-10);
       return (
-        b.bookingId?.toUpperCase() === cleanId.toUpperCase() && bPhone === cleanPhone
+        b.bookingId?.toUpperCase() === upperId &&
+        normalizePhone(b.phoneNumber) === cleanPhone
       );
     };
 
-    try {
-      if (db) {
-        const snap = await getDoc(doc(db, 'bookings', cleanId));
-        if (snap.exists()) {
-          const data = snap.data() as BookingRecord;
-          if (matches(data)) return data;
+    const hits: BookingRecord[] = [];
+
+    // 1. Check Firestore directly
+    if (db) {
+      for (const cid of candidateIds) {
+        try {
+          const snap = await getDoc(doc(db, 'bookings', cid));
+          if (snap.exists()) {
+            const data = snap.data() as BookingRecord;
+            if (matches(data)) hits.push(data);
+          }
+        } catch (err) {
+          console.warn('Firestore lookup error:', err);
         }
       }
-    } catch (err) {
-      console.warn('Firestore lookup error:', err);
     }
 
-    try {
-      if (rtdb) {
-        const snap = await get(ref(rtdb, `bookings/${cleanId}`));
-        if (snap.exists()) {
-          const data = snap.val() as BookingRecord;
-          if (matches(data)) return data;
+    // 2. Check RTDB directly
+    if (rtdb) {
+      let foundDirectRtdb = false;
+      for (const cid of candidateIds) {
+        try {
+          const snap = await get(ref(rtdb, `bookings/${cid}`));
+          if (snap.exists()) {
+            const data = snap.val() as BookingRecord;
+            if (matches(data)) {
+              hits.push(data);
+              foundDirectRtdb = true;
+            }
+          }
+        } catch (err) {
+          console.warn('RTDB lookup error:', err);
         }
       }
-    } catch (err) {
-      console.warn('RTDB lookup error:', err);
+
+      // Fallback case-insensitive scan if direct key lookup missed
+      if (!foundDirectRtdb) {
+        try {
+          const allSnap = await get(ref(rtdb, 'bookings'));
+          if (allSnap.exists()) {
+            const all = snapshotToArray<BookingRecord>(allSnap.val());
+            const found = all.find((b) => matches(b));
+            if (found) hits.push(found);
+          }
+        } catch (err) {
+          console.warn('RTDB scan lookup error:', err);
+        }
+      }
     }
 
-    const local = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
-    return local.find((b) => matches(b)) || null;
+    // 3. Check local cache as last fallback
+    const localHit = getLocalItem<BookingRecord[]>(STORAGE_KEY, []).find((b) =>
+      matches(b)
+    );
+    if (localHit) hits.push(localHit);
+
+    if (hits.length === 0) return null;
+    return hits.reduce((acc, item) => mergeBookingRecords(acc, item));
   },
 
-  // Real-time Firestore onSnapshot listener for a single Booking ID (My Bookings / Track Booking)
+  // Real-time merged listener (Firestore onSnapshot + RTDB onValue) for a single Booking ID
   subscribeBookingById(
     bookingId: string,
     callback: (booking: BookingRecord | null) => void
   ): () => void {
     const cleanId = bookingId.trim();
     if (!cleanId) return () => {};
+
+    let latestFs: BookingRecord | null = null;
+    let latestRtdb: BookingRecord | null = null;
+
+    const emitMerged = () => {
+      if (latestFs && latestRtdb) {
+        callback(mergeBookingRecords(latestFs, latestRtdb));
+      } else if (latestRtdb) {
+        callback(latestRtdb);
+      } else if (latestFs) {
+        callback(latestFs);
+      }
+    };
 
     const unsubs: Array<() => void> = [];
 
@@ -1139,7 +1429,8 @@ export const api = {
           doc(db, 'bookings', cleanId),
           (snap) => {
             if (snap.exists()) {
-              callback(snap.data() as BookingRecord);
+              latestFs = snap.data() as BookingRecord;
+              emitMerged();
             }
           },
           (err) => {
@@ -1154,11 +1445,18 @@ export const api = {
 
     if (rtdb) {
       try {
-        const unsubRtdb = onValue(ref(rtdb, `bookings/${cleanId}`), (snap) => {
-          if (snap.exists()) {
-            callback(snap.val() as BookingRecord);
+        const unsubRtdb = onValue(
+          ref(rtdb, `bookings/${cleanId}`),
+          (snap) => {
+            if (snap.exists()) {
+              latestRtdb = snap.val() as BookingRecord;
+              emitMerged();
+            }
+          },
+          (err) => {
+            console.warn('RTDB booking onValue error:', err);
           }
-        });
+        );
         unsubs.push(unsubRtdb);
       } catch {
         // Ignore
@@ -1170,35 +1468,89 @@ export const api = {
     };
   },
 
-  // Real-time Firestore onSnapshot listener for logged-in customer's bookings by email
+  // Real-time merged listener (BOTH RTDB onValue AND Firestore onSnapshot) for logged-in customer bookings
+  subscribeCustomerBookings(
+    email: string,
+    customerId: string | undefined,
+    callback: (bookings: BookingRecord[]) => void,
+    phoneNumber?: string
+  ): () => void {
+    const cleanEmail = normalizeEmail(email);
+    if (!cleanEmail && !customerId && !normalizePhone(phoneNumber)) return () => {};
+
+    let fsList: BookingRecord[] = [];
+    let rtdbList: BookingRecord[] = [];
+
+    const emitMerged = () => {
+      const merged = mergeBookingLists(fsList, rtdbList).filter(
+        (b) => !b.isDeleted
+      );
+      callback(merged);
+    };
+
+    const unsubs: Array<() => void> = [];
+
+    if (rtdb) {
+      try {
+        const unsubRtdb = onValue(
+          ref(rtdb, 'bookings'),
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const all = snapshotToArray<BookingRecord>(snapshot.val());
+              rtdbList = all.filter((b) =>
+                matchesCustomerBooking(b, cleanEmail, customerId, phoneNumber)
+              );
+            } else {
+              rtdbList = [];
+            }
+            emitMerged();
+          },
+          (err) => {
+            console.warn('RTDB customer bookings onValue error:', err);
+          }
+        );
+        unsubs.push(unsubRtdb);
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (db && cleanEmail) {
+      try {
+        const q = query(
+          collection(db, 'bookings'),
+          where('customerEmail', '==', cleanEmail)
+        );
+        const unsubFs = onSnapshot(
+          q,
+          (snap) => {
+            const list: BookingRecord[] = [];
+            snap.forEach((d) => {
+              list.push(d.data() as BookingRecord);
+            });
+            fsList = list;
+            emitMerged();
+          },
+          (err) => {
+            console.warn('Firestore customer bookings onSnapshot error:', err);
+          }
+        );
+        unsubs.push(unsubFs);
+      } catch {
+        // Ignore
+      }
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  },
+
+  // Kept for backward compatibility — delegates to Firestore-only listener
   subscribeCustomerBookingsFirestore(
     email: string,
     callback: (bookings: BookingRecord[]) => void
   ): () => void {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!db || !cleanEmail) return () => {};
-
-    try {
-      const q = query(
-        collection(db, 'bookings'),
-        where('customerEmail', '==', cleanEmail)
-      );
-      return onSnapshot(
-        q,
-        (snap) => {
-          const list: BookingRecord[] = [];
-          snap.forEach((d) => {
-            list.push(d.data() as BookingRecord);
-          });
-          list.sort((a, b) => (b.bookingId || '').localeCompare(a.bookingId || ''));
-          callback(list);
-        },
-        (err) => {
-          console.warn('Firestore customer bookings onSnapshot error:', err);
-        }
-      );
-    } catch {
-      return () => {};
-    }
+    return this.subscribeCustomerBookings(email, undefined, callback);
   },
 };

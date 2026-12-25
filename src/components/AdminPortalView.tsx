@@ -371,12 +371,12 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       address: booking.address || '',
       locationAddress: booking.customerLocation?.address || '',
       locationLat:
-        typeof booking.customerLocation?.lat === 'number'
-          ? String(booking.customerLocation.lat)
+        typeof (booking.customerLocation?.latitude ?? booking.customerLocation?.lat) === 'number'
+          ? String(booking.customerLocation?.latitude ?? booking.customerLocation?.lat)
           : '',
       locationLng:
-        typeof booking.customerLocation?.lng === 'number'
-          ? String(booking.customerLocation.lng)
+        typeof (booking.customerLocation?.longitude ?? booking.customerLocation?.lng) === 'number'
+          ? String(booking.customerLocation?.longitude ?? booking.customerLocation?.lng)
           : '',
       specialRequest: booking.specialRequest || '',
     });
@@ -420,8 +420,15 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               editDraft.locationAddress.trim() ||
               editDraft.address.trim() ||
               'Updated by Admin',
+            latitude: hasCoords ? latNum : undefined,
+            longitude: hasCoords ? lngNum : undefined,
             lat: hasCoords ? latNum : undefined,
             lng: hasCoords ? lngNum : undefined,
+            mapsLink: hasCoords
+              ? `https://www.google.com/maps?q=${latNum},${lngNum}`
+              : editDraft.locationAddress.trim()
+              ? `https://www.google.com/maps?q=${encodeURIComponent(editDraft.locationAddress.trim())}`
+              : undefined,
             source: (hasCoords
               ? 'gps'
               : editModalBooking.customerLocation?.source || 'manual') as 'gps' | 'manual',
@@ -1952,33 +1959,44 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         <MapPin className="w-3.5 h-3.5 text-[#DC2626] shrink-0 mt-0.5" />
                         <span>{booking.address}</span>
                       </span>
-                      {booking.customerLocation && (
-                        <div className="mt-2 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1">
-                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600 block">
-                            Captured Location ({booking.customerLocation.source === 'gps' ? 'Live GPS' : 'Manual Area'})
-                          </span>
-                          <span className="text-[11px] font-semibold text-black block leading-snug">
-                            {booking.customerLocation.address}
-                          </span>
-                          {(() => {
-                            const mapUrl = getGoogleMapsLocationUrl(
-                              booking.customerLocation?.lat,
-                              booking.customerLocation?.lng
-                            );
-                            return mapUrl ? (
+                      {(() => {
+                        const loc = booking.customerLocation;
+                        const lat = loc?.latitude ?? loc?.lat;
+                        const lng = loc?.longitude ?? loc?.lng;
+                        const readableAddr = loc?.address || booking.address;
+                        const mapUrl =
+                          loc?.mapsLink ||
+                          getGoogleMapsLocationUrl(lat, lng) ||
+                          (readableAddr
+                            ? `https://www.google.com/maps?q=${encodeURIComponent(readableAddr)}`
+                            : '');
+
+                        return (
+                          <div className="mt-2 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600 block">
+                              {loc
+                                ? `Captured Location (${loc.source === 'gps' ? 'Live GPS' : 'Manual Area'})`
+                                : 'Service Location'}
+                            </span>
+                            {readableAddr && (
+                              <span className="text-[11px] font-semibold text-black block leading-snug">
+                                {readableAddr}
+                              </span>
+                            )}
+                            {mapUrl && (
                               <a
                                 href={mapUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#DC2626] hover:underline pt-0.5"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-[11px] font-extrabold transition-colors"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Open in Google Maps</span>
                               </a>
-                            ) : null;
-                          })()}
-                        </div>
-                      )}
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 

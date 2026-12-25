@@ -143,29 +143,60 @@ export default function App() {
     try {
       unsubAuth = onAuthStateChanged(
         auth,
-        async (user) => {
+        (user) => {
           if (!user || !user.email) return;
-          try {
-            const profile = await api.getCustomerProfile(user.uid);
-            const synced: CustomerAccount = {
+          const cleanEmail = user.email.toLowerCase();
+          const fallbackName =
+            user.displayName ||
+            cleanEmail
+              .split('@')[0]
+              .replace(/[._-]+/g, ' ')
+              .replace(/\b\w/g, (c) => c.toUpperCase());
+
+          // Set immediately without waiting for DB round-trip
+          setCustomerAccount((prev) => {
+            const next: CustomerAccount = {
               id: user.uid,
               name:
-                profile?.name ||
-                user.displayName ||
-                user.email
-                  .split('@')[0]
-                  .replace(/[._-]+/g, ' ')
-                  .replace(/\b\w/g, (c) => c.toUpperCase()),
-              email: user.email.toLowerCase(),
-              phoneNumber: profile?.phoneNumber,
-              address: profile?.address,
+                prev && prev.id === user.uid && prev.name
+                  ? prev.name
+                  : fallbackName,
+              email: cleanEmail,
+              phoneNumber:
+                prev && prev.id === user.uid ? prev.phoneNumber : undefined,
+              address: prev && prev.id === user.uid ? prev.address : undefined,
               loggedInAt: new Date().toLocaleString('en-IN'),
             };
-            setCustomerAccount(synced);
-            localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(synced));
-          } catch {
-            // Ignore profile fetch error
-          }
+            try {
+              localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(next));
+            } catch {
+              // Ignore
+            }
+            return next;
+          });
+
+          // Hydrate saved phone/address silently in the background
+          api
+            .getCustomerProfile(user.uid)
+            .then((profile) => {
+              if (!profile) return;
+              setCustomerAccount((prev) => {
+                if (!prev || prev.id !== user.uid) return prev;
+                const merged: CustomerAccount = {
+                  ...prev,
+                  name: profile.name || prev.name,
+                  phoneNumber: profile.phoneNumber || prev.phoneNumber,
+                  address: profile.address || prev.address,
+                };
+                try {
+                  localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(merged));
+                } catch {
+                  // Ignore
+                }
+                return merged;
+              });
+            })
+            .catch(() => {});
         },
         () => {
           // Ignore auth listener errors when Auth is not yet enabled in Firebase Console
@@ -452,20 +483,34 @@ export default function App() {
 
   const handleAssignMechanic = (bookingId: string, mechanicId: string) => {
     const selectedMech = mechanics.find((m) => m.id === mechanicId);
+    const assignedMechanicObj: AssignedMechanic | undefined = selectedMech
+      ? {
+          name: selectedMech.name.trim(),
+          phone: selectedMech.phoneNumber.replace(/\D/g, '').slice(-10),
+          experience: selectedMech.experienceYears?.trim() || undefined,
+          assignedAt: new Date().toISOString(),
+        }
+      : undefined;
+
     setBookings((prev) =>
       prev.map((b) => {
         if (b.bookingId === bookingId) {
+          const isAdvanced =
+            b.status === 'In Progress' ||
+            b.status === 'Completed' ||
+            b.status === 'Cancelled';
           return {
             ...b,
+            assignedMechanic: assignedMechanicObj,
             assignedMechanicId: selectedMech ? selectedMech.id : undefined,
-            assignedMechanicName: selectedMech ? selectedMech.name : undefined,
-            assignedMechanicPhone: selectedMech
-              ? selectedMech.phoneNumber
+            assignedMechanicName: assignedMechanicObj
+              ? assignedMechanicObj.name
+              : undefined,
+            assignedMechanicPhone: assignedMechanicObj
+              ? assignedMechanicObj.phone
               : undefined,
             status:
-              selectedMech && (b.status === 'New' || b.status === 'Confirmed')
-                ? 'Assigned'
-                : b.status,
+              selectedMech && !isAdvanced ? 'Mechanic Assigned' : b.status,
           };
         }
         return b;
@@ -500,17 +545,20 @@ export default function App() {
     };
 
     setBookings((prev) =>
-      prev.map((b) =>
-        b.bookingId === bookingId
-          ? {
-              ...b,
-              assignedMechanic: cleanedMechanic,
-              assignedMechanicName: cleanedMechanic.name,
-              assignedMechanicPhone: cleanedMechanic.phone,
-              status: 'Mechanic Assigned',
-            }
-          : b
-      )
+      prev.map((b) => {
+        if (b.bookingId !== bookingId) return b;
+        const isAdvanced =
+          b.status === 'In Progress' ||
+          b.status === 'Completed' ||
+          b.status === 'Cancelled';
+        return {
+          ...b,
+          assignedMechanic: cleanedMechanic,
+          assignedMechanicName: cleanedMechanic.name,
+          assignedMechanicPhone: cleanedMechanic.phone,
+          status: isAdvanced ? b.status : 'Mechanic Assigned',
+        };
+      })
     );
 
     setPushNotifications((prev) =>

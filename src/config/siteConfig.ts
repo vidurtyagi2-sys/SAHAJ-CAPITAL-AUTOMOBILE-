@@ -759,9 +759,12 @@ export interface AssignedMechanic {
 }
 
 export interface CustomerLocation {
+  latitude?: number;
+  longitude?: number;
   lat?: number;
   lng?: number;
   address: string;
+  mapsLink?: string;
   source: 'gps' | 'manual';
   capturedAt: string;
 }

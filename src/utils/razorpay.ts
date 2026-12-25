@@ -60,7 +60,7 @@ export const loadRazorpayScript = (): Promise<boolean> => {
 
 export function getGoogleMapsLocationUrl(lat?: number, lng?: number): string {
   if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
-    return `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lng}`)}`;
+    return `https://www.google.com/maps?q=${lat},${lng}`;
   }
   return '';
 }
