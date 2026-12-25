@@ -137,31 +137,44 @@ export default function App() {
 
   // Sync optional Customer Login state with Firebase Auth (separate from Admin Portal)
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (!user || !user.email) return;
-      try {
-        const profile = await api.getCustomerProfile(user.uid);
-        const synced: CustomerAccount = {
-          id: user.uid,
-          name:
-            profile?.name ||
-            user.displayName ||
-            user.email
-              .split('@')[0]
-              .replace(/[._-]+/g, ' ')
-              .replace(/\b\w/g, (c) => c.toUpperCase()),
-          email: user.email.toLowerCase(),
-          phoneNumber: profile?.phoneNumber,
-          address: profile?.address,
-          loggedInAt: new Date().toLocaleString('en-IN'),
-        };
-        setCustomerAccount(synced);
-        localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(synced));
-      } catch {
-        // Ignore profile fetch error
-      }
-    });
-    return () => unsubAuth();
+    let unsubAuth: (() => void) | undefined;
+    try {
+      unsubAuth = onAuthStateChanged(
+        auth,
+        async (user) => {
+          if (!user || !user.email) return;
+          try {
+            const profile = await api.getCustomerProfile(user.uid);
+            const synced: CustomerAccount = {
+              id: user.uid,
+              name:
+                profile?.name ||
+                user.displayName ||
+                user.email
+                  .split('@')[0]
+                  .replace(/[._-]+/g, ' ')
+                  .replace(/\b\w/g, (c) => c.toUpperCase()),
+              email: user.email.toLowerCase(),
+              phoneNumber: profile?.phoneNumber,
+              address: profile?.address,
+              loggedInAt: new Date().toLocaleString('en-IN'),
+            };
+            setCustomerAccount(synced);
+            localStorage.setItem(CUSTOMER_AUTH_KEY, JSON.stringify(synced));
+          } catch {
+            // Ignore profile fetch error
+          }
+        },
+        () => {
+          // Ignore auth listener errors when Auth is not yet enabled in Firebase Console
+        }
+      );
+    } catch {
+      // Safe fallback
+    }
+    return () => {
+      if (unsubAuth) unsubAuth();
+    };
   }, []);
 
   const [selectedServiceType, setSelectedServiceType] =

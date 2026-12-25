@@ -89,8 +89,11 @@ export const ServiceChecklistModal: React.FC<ServiceChecklistModalProps> = ({
               <span className="text-xs font-semibold text-black block">
                 Package Price
               </span>
-              <span className="text-xl font-extrabold text-black tabular-nums">
+              <span className="text-xl font-extrabold text-black tabular-nums block leading-tight">
                 Starting from ₹{pkg.price}
+              </span>
+              <span className="text-[11px] font-bold text-[#DC2626]">
+                + 18% GST extra
               </span>
             </div>
             <div className="flex items-start gap-2.5">
@@ -236,7 +239,7 @@ export const ServiceChecklistModal: React.FC<ServiceChecklistModalProps> = ({
               <span className="text-base font-extrabold text-black tabular-nums">
                 ₹{pkg.price}{' '}
                 <span className="text-xs font-semibold text-black">
-                  onwards
+                  + 18% GST
                 </span>
               </span>
             </div>

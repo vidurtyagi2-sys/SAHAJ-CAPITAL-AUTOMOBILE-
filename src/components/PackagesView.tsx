@@ -168,13 +168,18 @@ export const PackagesView: React.FC<PackagesViewProps> = ({
                         </p>
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-red-200 flex items-baseline justify-between">
+                      <div className="mt-4 pt-3 border-t border-red-200 flex items-baseline justify-between gap-2">
                         <span className="text-xs font-bold text-black">
                           Package Price
                         </span>
-                        <span className="text-xl sm:text-2xl font-extrabold text-black tabular-nums">
-                          Starting from ₹{pkg.price}
-                        </span>
+                        <div className="text-right">
+                          <span className="text-xl sm:text-2xl font-extrabold text-black tabular-nums block leading-tight">
+                            Starting from ₹{pkg.price}
+                          </span>
+                          <span className="text-[11px] font-bold text-[#DC2626]">
+                            + 18% GST extra
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>

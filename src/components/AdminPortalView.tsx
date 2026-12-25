@@ -36,6 +36,8 @@ import {
   MechanicRecord,
   BookingPushAlert,
   AssignedMechanic,
+  calculateServiceGst,
+  formatINR,
 } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -1667,10 +1669,24 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       <span className="text-xs font-extrabold text-black flex items-center gap-1 mt-1">
                         <Wrench className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
                         <span>
-                          {booking.service} · {booking.packageName} (₹
-                          {booking.packagePrice})
+                          {booking.service} · {booking.packageName}
                         </span>
                       </span>
+                      {(() => {
+                        const gst = calculateServiceGst(
+                          booking.baseAmount ?? booking.packagePrice
+                        );
+                        const total = booking.totalAmount ?? gst.totalAmount;
+                        return (
+                          <span className="text-[11px] font-bold text-neutral-700 block mt-0.5 tabular-nums">
+                            Base {formatINR(gst.baseAmount)} + 18% GST (
+                            {formatINR(booking.gstAmount ?? gst.gstAmount)}) ={' '}
+                            <strong className="text-[#DC2626]">
+                              {formatINR(total)}
+                            </strong>
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Schedule & Address */}

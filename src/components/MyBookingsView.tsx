@@ -17,6 +17,8 @@ import {
 import {
   BookingRecord,
   CustomerAccount,
+  calculateServiceGst,
+  formatINR,
 } from '../config/siteConfig';
 import { api } from '../config/api';
 import { BrandLogo } from './BrandLogo';
@@ -208,12 +210,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            {booking.paymentStatus === 'Paid' && (
-              <span className="px-2.5 py-1 rounded-lg bg-green-100 border border-green-400 text-green-900 text-xs font-extrabold inline-flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Paid ₹{booking.packagePrice}
-              </span>
-            )}
+            {booking.paymentStatus === 'Paid' && (() => {
+              const gst = calculateServiceGst(
+                booking.baseAmount ?? booking.packagePrice
+              );
+              const total = booking.totalAmount ?? gst.totalAmount;
+              return (
+                <span className="px-2.5 py-1 rounded-lg bg-green-100 border border-green-400 text-green-900 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Paid {formatINR(total)} (incl. 18% GST)
+                </span>
+              );
+            })()}
             <span
               className={`px-3 py-1 rounded-lg text-xs font-extrabold border ${
                 booking.status === 'Mechanic Assigned' ||

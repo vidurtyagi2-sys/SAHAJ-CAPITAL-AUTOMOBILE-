@@ -127,6 +127,41 @@ export const PACKAGE_PRICES: Record<string, number> = {
   'test-booking-1rs': 1,
 };
 
+export const GST_RATE = 18;
+
+export interface ServiceGstBreakdown {
+  baseAmount: number;
+  gstRate: number;
+  gstAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  totalAmount: number;
+}
+
+export function calculateServiceGst(basePrice: number): ServiceGstBreakdown {
+  const baseAmount = Math.max(0, Math.round((Number(basePrice) || 0) * 100) / 100);
+  const gstAmount = Math.round(baseAmount * GST_RATE) / 100;
+  const cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+  const sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+  const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
+  return {
+    baseAmount,
+    gstRate: GST_RATE,
+    gstAmount,
+    cgstAmount,
+    sgstAmount,
+    totalAmount,
+  };
+}
+
+export function formatINR(amount: number): string {
+  const val = Number(amount) || 0;
+  return `₹${val.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export interface ServiceItem {
   id: string;
   title: string;
@@ -746,6 +781,10 @@ export interface BookingRecord {
   paymentId?: string;
   orderId?: string;
   paymentStatus?: 'Paid' | 'Pending';
+  baseAmount?: number;
+  gstRate?: number;
+  gstAmount?: number;
+  totalAmount?: number;
   assignedMechanic?: AssignedMechanic;
   assignedMechanicId?: string;
   assignedMechanicName?: string;

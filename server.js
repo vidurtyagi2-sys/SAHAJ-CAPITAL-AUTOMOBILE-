@@ -61,6 +61,21 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email ?? '').trim());
 }
 
+const GST_RATE = 18;
+
+function computeGst(basePrice) {
+  const baseAmount = Math.max(0, Math.round((Number(basePrice) || 0) * 100) / 100);
+  const gstAmount = Math.round(baseAmount * GST_RATE) / 100;
+  const cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+  const sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+  const totalAmount = Math.round((baseAmount + gstAmount) * 100) / 100;
+  return { baseAmount, gstRate: GST_RATE, gstAmount, cgstAmount, sgstAmount, totalAmount };
+}
+
+function fmtInr(val) {
+  return Number(val || 0).toFixed(2);
+}
+
 function getRazorpayClient() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
@@ -90,10 +105,11 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Create Razorpay order for doorstep bike servicing
+// Create Razorpay order for doorstep bike servicing (server computes 18% GST extra)
 app.post('/api/service/create-order', async (req, res) => {
   try {
     const {
+      baseAmount,
       amount,
       currency = 'INR',
       customerName,
@@ -105,20 +121,21 @@ app.post('/api/service/create-order', async (req, res) => {
       slotTime,
     } = req.body || {};
 
-    const numericAmount = Number(amount);
-    if (!Number.isFinite(numericAmount) || numericAmount < 1 || numericAmount > 500000) {
+    const rawBase = Number(baseAmount ?? amount);
+    if (!Number.isFinite(rawBase) || rawBase < 1 || rawBase > 500000) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid amount. Must be between ₹1 and ₹5,00,000.',
+        error: 'Invalid package base amount. Must be between ₹1 and ₹5,00,000.',
       });
     }
 
+    const gst = computeGst(rawBase);
     const safeCurrency = currency === 'INR' ? 'INR' : 'INR';
     const receipt = `SRV-${Date.now()}`;
     const razorpay = getRazorpayClient();
 
     const order = await razorpay.orders.create({
-      amount: Math.round(numericAmount * 100),
+      amount: Math.round(gst.totalAmount * 100),
       currency: safeCurrency,
       receipt,
       notes: {
@@ -131,6 +148,10 @@ app.post('/api/service/create-order', async (req, res) => {
         serviceName: sanitizeText(serviceName, 120),
         slotDate: sanitizeText(slotDate, 40),
         slotTime: sanitizeText(slotTime, 60),
+        baseAmount: fmtInr(gst.baseAmount),
+        gstRate: `${gst.gstRate}%`,
+        gstAmount: fmtInr(gst.gstAmount),
+        totalAmount: fmtInr(gst.totalAmount),
       },
     });
 
@@ -140,6 +161,10 @@ app.post('/api/service/create-order', async (req, res) => {
       currency: order.currency,
       keyId: process.env.RAZORPAY_KEY_ID,
       receipt,
+      baseAmount: gst.baseAmount,
+      gstRate: gst.gstRate,
+      gstAmount: gst.gstAmount,
+      totalAmount: gst.totalAmount,
     });
   } catch (err) {
     console.error('create-order error:', err);
@@ -165,6 +190,7 @@ app.post('/api/service/verify-and-notify', async (req, res) => {
       registrationNumber,
       serviceName,
       packagePrice,
+      baseAmount,
       slotDate,
       slotTime,
       address,
@@ -218,7 +244,8 @@ app.post('/api/service/verify-and-notify', async (req, res) => {
     const safeBike = sanitizeText(bikeModel || 'Two-Wheeler', 120);
     const safeReg = sanitizeText(registrationNumber || '', 40);
     const safeService = sanitizeText(serviceName || 'Doorstep Bike Service', 160);
-    const safePrice = Number.isFinite(Number(packagePrice)) ? Number(packagePrice) : 0;
+    const rawBasePrice = Number(baseAmount ?? packagePrice);
+    const gst = computeGst(Number.isFinite(rawBasePrice) ? rawBasePrice : 0);
     const safeDate = sanitizeText(slotDate || '', 40);
     const safeTime = sanitizeText(slotTime || '', 60);
     const safeAddress = sanitizeText(address || '', 350);
@@ -248,7 +275,10 @@ app.post('/api/service/verify-and-notify', async (req, res) => {
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Booking ID:</td><td style="padding: 8px 12px;">${escapeHtml(safeBookingRef)}</td></tr>
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Payment ID:</td><td style="padding: 8px 12px;">${escapeHtml(safePaymentId)}</td></tr>
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Service:</td><td style="padding: 8px 12px;">${escapeHtml(safeService)}</td></tr>
-                    <tr><td style="padding: 8px 12px; font-weight: bold;">Amount Paid:</td><td style="padding: 8px 12px;">&#8377;${escapeHtml(safePrice)}</td></tr>
+                    <tr><td style="padding: 8px 12px; font-weight: bold;">Base Price:</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.baseAmount)}</td></tr>
+                    <tr><td style="padding: 8px 12px; font-weight: bold;">CGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.cgstAmount)}</td></tr>
+                    <tr><td style="padding: 8px 12px; font-weight: bold;">SGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.sgstAmount)}</td></tr>
+                    <tr style="background: #FEF2F2;"><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">Total Paid (Incl. 18% GST):</td><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">&#8377;${fmtInr(gst.totalAmount)}</td></tr>
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Bike Model:</td><td style="padding: 8px 12px;">${escapeHtml(safeBike)}${safeReg ? ` (${escapeHtml(safeReg)})` : ''}</td></tr>
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 8px 12px;">${escapeHtml(safeDate)} at ${escapeHtml(safeTime)}</td></tr>
                     <tr><td style="padding: 8px 12px; font-weight: bold;">Address:</td><td style="padding: 8px 12px;">${escapeHtml(safeAddress)}</td></tr>
@@ -283,7 +313,8 @@ app.post('/api/service/verify-and-notify', async (req, res) => {
                     <tr><td style="padding: 6px 10px; font-weight: bold;">Phone:</td><td style="padding: 6px 10px;">${escapeHtml(safePhone)}</td></tr>
                     <tr><td style="padding: 6px 10px; font-weight: bold;">Email:</td><td style="padding: 6px 10px;">${escapeHtml(safeEmail)}</td></tr>
                     <tr><td style="padding: 6px 10px; font-weight: bold;">Bike:</td><td style="padding: 6px 10px;">${escapeHtml(safeBike)}${safeReg ? ` (${escapeHtml(safeReg)})` : ''}</td></tr>
-                    <tr><td style="padding: 6px 10px; font-weight: bold;">Service:</td><td style="padding: 6px 10px;">${escapeHtml(safeService)} (&#8377;${escapeHtml(safePrice)})</td></tr>
+                    <tr><td style="padding: 6px 10px; font-weight: bold;">Service:</td><td style="padding: 6px 10px;">${escapeHtml(safeService)}</td></tr>
+                    <tr><td style="padding: 6px 10px; font-weight: bold;">Invoice Total:</td><td style="padding: 6px 10px;">&#8377;${fmtInr(gst.baseAmount)} + 18% GST (&#8377;${fmtInr(gst.gstAmount)}) = <strong>&#8377;${fmtInr(gst.totalAmount)}</strong></td></tr>
                     <tr><td style="padding: 6px 10px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 6px 10px;">${escapeHtml(safeDate)} · ${escapeHtml(safeTime)}</td></tr>
                     <tr><td style="padding: 6px 10px; font-weight: bold;">Address:</td><td style="padding: 6px 10px;">${escapeHtml(safeAddress)}</td></tr>
                   </table>
@@ -307,7 +338,7 @@ app.post('/api/service/verify-and-notify', async (req, res) => {
       try {
         const parsedUrl = new URL(traccarUrl);
         if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
-          const smsMessage = `SCA SERVICE: Booking Confirmed! ID: ${safeBookingRef}. Service: ${safeService} for ${safeBike} on ${safeDate} at ${safeTime}. Support: 9548984717`;
+          const smsMessage = `SCA SERVICE: Booking Confirmed! ID: ${safeBookingRef}. Paid: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). Service: ${safeService} for ${safeBike} on ${safeDate} at ${safeTime}. Support: 9548984717`;
           const smsRes = await fetch(parsedUrl.toString(), {
             method: 'POST',
             headers: {

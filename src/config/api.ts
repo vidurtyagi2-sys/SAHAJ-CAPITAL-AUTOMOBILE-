@@ -346,6 +346,10 @@ export const api = {
       paymentId: booking.paymentId,
       orderId: booking.orderId,
       paymentStatus: booking.paymentStatus || (booking.paymentId ? 'Paid' : 'Pending'),
+      baseAmount: booking.baseAmount,
+      gstRate: booking.gstRate,
+      gstAmount: booking.gstAmount,
+      totalAmount: booking.totalAmount,
       assignedMechanic: booking.assignedMechanic,
     };
 
@@ -706,7 +710,8 @@ export const api = {
 
   // Standalone Render Backend API calls (uses VITE_API_BASE_URL)
   async createServiceOrder(payload: {
-    amount: number;
+    baseAmount: number;
+    amount?: number;
     currency?: string;
     customerName: string;
     customerEmail: string;
@@ -721,6 +726,10 @@ export const api = {
     currency: string;
     keyId: string;
     receipt?: string;
+    baseAmount: number;
+    gstRate: number;
+    gstAmount: number;
+    totalAmount: number;
   }> {
     const res = await fetch(`${API_BASE_URL}/api/service/create-order`, {
       method: 'POST',
@@ -746,6 +755,10 @@ export const api = {
     registrationNumber?: string;
     serviceName: string;
     packagePrice: number;
+    baseAmount?: number;
+    gstRate?: number;
+    gstAmount?: number;
+    totalAmount?: number;
     slotDate: string;
     slotTime: string;
     address: string;

@@ -18,6 +18,7 @@ import {
   CreditCard,
   Compass,
   UserCheck,
+  Printer,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -29,6 +30,8 @@ import {
   PREFERRED_TIME_SLOTS,
   BookingRecord,
   CustomerAccount,
+  calculateServiceGst,
+  formatINR,
 } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -281,6 +284,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
     );
   }, [packageId]);
 
+  const gstBreakdown = useMemo(
+    () => calculateServiceGst(selectedPackageObj.price),
+    [selectedPackageObj.price]
+  );
+
   const validateForm = (): boolean => {
     const newErrors: FormErrors = {};
 
@@ -384,7 +392,8 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
       setPaymentStatusText('Creating your secure service order...');
       const order = await api.createServiceOrder({
-        amount: selectedPackageObj.price,
+        baseAmount: gstBreakdown.baseAmount,
+        amount: gstBreakdown.totalAmount,
         currency: 'INR',
         customerName: customerName.trim(),
         customerEmail: cleanEmail,
@@ -394,6 +403,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
         slotDate: date,
         slotTime: time,
       });
+
+      const serverBase = order.baseAmount ?? gstBreakdown.baseAmount;
+      const serverGstAmount = order.gstAmount ?? gstBreakdown.gstAmount;
+      const serverGstRate = order.gstRate ?? gstBreakdown.gstRate;
+      const serverTotal = order.totalAmount ?? gstBreakdown.totalAmount;
 
       const bookingRef = order.receipt || `SRV-${Date.now()}`;
 
@@ -434,7 +448,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 bikeModel: bikeModelLabel,
                 registrationNumber: registrationNumber.trim().toUpperCase(),
                 serviceName: serviceNameLabel,
-                packagePrice: selectedPackageObj.price,
+                packagePrice: serverBase,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
                 slotDate: date,
                 slotTime: time,
                 address: address.trim(),
@@ -456,7 +474,11 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 service,
                 packageId: selectedPackageObj.id,
                 packageName: serviceNameLabel,
-                packagePrice: selectedPackageObj.price,
+                packagePrice: serverBase,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
                 date,
                 time,
                 address: address.trim(),
@@ -569,13 +591,13 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </div>
 
           <p className="text-xs font-extrabold uppercase tracking-wider text-green-700 mb-1">
-            Payment Successful · Booking Confirmed
+            Payment Successful · Tax Invoice Generated
           </p>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-black">
-            Booking Confirmation Slip
+            Booking Confirmation &amp; Tax Invoice
           </h1>
           <p className="text-sm text-neutral-700 font-medium mt-2 max-w-md mx-auto">
-            A confirmation email has been sent to{' '}
+            A confirmation email with your invoice has been sent to{' '}
             <strong className="text-black">
               {confirmedBooking.customerEmail}
             </strong>
@@ -583,24 +605,84 @@ export const BookingView: React.FC<BookingViewProps> = ({
           </p>
 
           {/* Booking ID & Payment ID Box */}
-          <div className="my-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-            <div className="p-4 rounded-2xl bg-red-50 border-2 border-[#DC2626]">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
-                Booking ID
-              </span>
-              <span className="text-lg sm:text-xl font-extrabold font-mono text-[#DC2626] tracking-wide mt-0.5 block break-all">
-                {confirmedBooking.bookingId}
-              </span>
-            </div>
-            <div className="p-4 rounded-2xl bg-green-50 border-2 border-green-500">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
-                Payment ID (Paid ₹{confirmedBooking.packagePrice})
-              </span>
-              <span className="text-sm sm:text-base font-extrabold font-mono text-green-900 mt-1 block break-all">
-                {confirmedBooking.paymentId || 'Confirmed'}
-              </span>
-            </div>
-          </div>
+          {(() => {
+            const slipGst = calculateServiceGst(
+              confirmedBooking.baseAmount ?? confirmedBooking.packagePrice
+            );
+            const slipTotal = confirmedBooking.totalAmount ?? slipGst.totalAmount;
+            return (
+              <>
+                <div className="my-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                  <div className="p-4 rounded-2xl bg-red-50 border-2 border-[#DC2626]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
+                      Booking / Invoice ID
+                    </span>
+                    <span className="text-lg sm:text-xl font-extrabold font-mono text-[#DC2626] tracking-wide mt-0.5 block break-all">
+                      {confirmedBooking.bookingId}
+                    </span>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-green-50 border-2 border-green-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 block">
+                      Payment ID (Paid {formatINR(slipTotal)})
+                    </span>
+                    <span className="text-sm sm:text-base font-extrabold font-mono text-green-900 mt-1 block break-all">
+                      {confirmedBooking.paymentId || 'Confirmed'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* GST Tax Invoice Breakdown Table */}
+                <div className="mb-6 rounded-2xl border-2 border-neutral-300 overflow-hidden text-left bg-white">
+                  <div className="px-4 py-2.5 bg-neutral-900 text-white text-xs font-extrabold uppercase tracking-wider flex items-center justify-between">
+                    <span>Tax Invoice Summary</span>
+                    <span>GST @ {confirmedBooking.gstRate ?? slipGst.gstRate}%</span>
+                  </div>
+                  <div className="divide-y divide-neutral-200 text-xs sm:text-sm">
+                    <div className="px-4 py-2.5 flex items-center justify-between">
+                      <span className="font-semibold text-neutral-700">
+                        Service Package Base Price
+                      </span>
+                      <span className="font-extrabold text-black tabular-nums">
+                        {formatINR(slipGst.baseAmount)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2 flex items-center justify-between">
+                      <span className="font-semibold text-neutral-700">
+                        CGST (9%)
+                      </span>
+                      <span className="font-bold text-black tabular-nums">
+                        + {formatINR(slipGst.cgstAmount)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2 flex items-center justify-between">
+                      <span className="font-semibold text-neutral-700">
+                        SGST (9%)
+                      </span>
+                      <span className="font-bold text-black tabular-nums">
+                        + {formatINR(slipGst.sgstAmount)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2 flex items-center justify-between bg-neutral-50">
+                      <span className="font-bold text-black">
+                        Total GST (18% Extra)
+                      </span>
+                      <span className="font-extrabold text-black tabular-nums">
+                        + {formatINR(confirmedBooking.gstAmount ?? slipGst.gstAmount)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between bg-red-50">
+                      <span className="text-sm font-extrabold text-black">
+                        Grand Total Paid (Incl. 18% GST)
+                      </span>
+                      <span className="text-lg font-extrabold text-[#DC2626] tabular-nums">
+                        {formatINR(slipTotal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
           {/* Slip Summary Details Card */}
           <div className="text-left bg-neutral-50 rounded-2xl border border-neutral-300 p-5 sm:p-6 space-y-4 mb-6">
@@ -746,7 +828,16 @@ export const BookingView: React.FC<BookingViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print:hidden">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print / Save Invoice</span>
+            </button>
+
             <a
               href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-neutral-100 hover:bg-red-50 border border-neutral-300 text-black font-extrabold text-xs flex items-center justify-center gap-1.5"
@@ -1213,22 +1304,32 @@ export const BookingView: React.FC<BookingViewProps> = ({
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-extrabold text-black">
-                Selected: {selectedPackageObj.name} ·{' '}
-                {selectedPackageObj.ccCategory}
+          <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-extrabold text-black">
+                  Selected: {selectedPackageObj.name} ·{' '}
+                  {selectedPackageObj.ccCategory}
+                </div>
+                <p className="text-xs text-black font-medium mt-0.5">
+                  Includes: {selectedPackageObj.summaryPoints.join(' · ')}
+                </p>
               </div>
-              <p className="text-xs text-black font-medium mt-0.5">
-                Includes: {selectedPackageObj.summaryPoints.join(' · ')}
-              </p>
+              <div className="sm:text-right shrink-0">
+                <span className="text-[11px] font-bold text-neutral-600 block">
+                  Base Package Price
+                </span>
+                <span className="text-base font-extrabold text-black tabular-nums">
+                  {formatINR(gstBreakdown.baseAmount)} + 18% GST
+                </span>
+              </div>
             </div>
-            <div className="sm:text-right shrink-0">
-              <span className="text-xs font-bold text-black block">
-                Booking Amount
+            <div className="pt-2.5 border-t border-red-200 flex items-center justify-between text-xs">
+              <span className="font-bold text-neutral-700">
+                Total Payable (Incl. 18% GST — {formatINR(gstBreakdown.gstAmount)})
               </span>
-              <span className="text-xl font-extrabold text-[#DC2626] tabular-nums">
-                ₹{selectedPackageObj.price}
+              <span className="text-lg font-extrabold text-[#DC2626] tabular-nums">
+                {formatINR(gstBreakdown.totalAmount)}
               </span>
             </div>
           </div>
@@ -1389,6 +1490,44 @@ export const BookingView: React.FC<BookingViewProps> = ({
             </label>
           </div>
 
+          {/* Pre-Payment Invoice & GST Breakdown */}
+          <div className="rounded-2xl border-2 border-[#DC2626] bg-white overflow-hidden">
+            <div className="px-4 py-2.5 bg-red-50 border-b border-red-200 flex items-center justify-between text-xs font-extrabold text-black uppercase tracking-wider">
+              <span>Invoice Summary (Before Payment)</span>
+              <span className="text-[#DC2626]">GST 18% Extra</span>
+            </div>
+            <div className="p-4 space-y-2 text-xs sm:text-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-neutral-700">
+                  {selectedPackageObj.name} (Base Price)
+                </span>
+                <span className="font-bold text-black tabular-nums">
+                  {formatINR(gstBreakdown.baseAmount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-neutral-600">CGST (9%)</span>
+                <span className="font-semibold text-black tabular-nums">
+                  + {formatINR(gstBreakdown.cgstAmount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-neutral-600">SGST (9%)</span>
+                <span className="font-semibold text-black tabular-nums">
+                  + {formatINR(gstBreakdown.sgstAmount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-neutral-200">
+                <span className="font-extrabold text-black">
+                  Total Payable (Incl. 18% GST)
+                </span>
+                <span className="text-lg font-extrabold text-[#DC2626] tabular-nums">
+                  {formatINR(gstBreakdown.totalAmount)}
+                </span>
+              </div>
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={!agreedToTermsInForm || isProcessingPayment}
@@ -1407,7 +1546,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
               <>
                 <CreditCard className="w-5 h-5" />
                 <span>
-                  Pay ₹{selectedPackageObj.price} &amp; Confirm Booking
+                  Pay {formatINR(gstBreakdown.totalAmount)} &amp; Confirm Booking
                 </span>
               </>
             )}
@@ -1416,7 +1555,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
           <p className="text-center text-xs font-bold text-neutral-600 flex items-center justify-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-[#DC2626]" />
             <span>
-              Secured by Razorpay · Instant SRV- Booking ID, Email &amp; SMS Confirmation
+              Secured by Razorpay · Includes 18% GST Tax Invoice, Email &amp; SMS Confirmation
             </span>
           </p>
         </div>

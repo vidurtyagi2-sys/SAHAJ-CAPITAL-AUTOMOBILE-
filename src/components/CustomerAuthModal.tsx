@@ -45,7 +45,11 @@ function getFriendlyAuthError(code?: string, fallback?: string): string {
     case 'auth/popup-blocked':
       return 'Popup was blocked by your browser. Please allow popups or use Email login.';
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is not enabled in Firebase Authentication yet.';
+      return 'This sign-in method is not enabled in Firebase Authentication yet. Enable Email/Password & Google in Firebase Console → Build → Authentication → Sign-in method.';
+    case 'auth/configuration-not-found':
+      return 'Firebase Authentication is not activated yet for project sca-booking-9bbc3. Open Firebase Console → Build → Authentication → click "Get started", then enable Email/Password and Google sign-in.';
+    case 'auth/unauthorized-domain':
+      return 'This website domain is not authorized in Firebase Authentication. Add it in Firebase Console → Authentication → Settings → Authorized domains.';
     default:
       return fallback || 'Authentication failed. Please try again.';
   }
