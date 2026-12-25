@@ -758,6 +758,14 @@ export interface AssignedMechanic {
   assignedAt: string;
 }
 
+export interface CustomerLocation {
+  lat?: number;
+  lng?: number;
+  address: string;
+  source: 'gps' | 'manual';
+  capturedAt: string;
+}
+
 export interface BookingRecord {
   bookingId: string;
   customerId?: string;
@@ -775,16 +783,21 @@ export interface BookingRecord {
   date: string;
   time: string;
   address: string;
+  customerLocation?: CustomerLocation;
   specialRequest: string;
   status: BookingStatus;
   createdDate: string;
   paymentId?: string;
   orderId?: string;
   paymentStatus?: 'Paid' | 'Pending';
+  paymentMethod?: 'Online (Razorpay)' | 'Pay After Service';
+  paidAt?: string;
   baseAmount?: number;
   gstRate?: number;
   gstAmount?: number;
   totalAmount?: number;
+  isDeleted?: boolean;
+  deletedAt?: string;
   assignedMechanic?: AssignedMechanic;
   assignedMechanicId?: string;
   assignedMechanicName?: string;

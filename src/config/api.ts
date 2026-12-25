@@ -340,16 +340,20 @@ export const api = {
       date: booking.date || new Date().toISOString().split('T')[0],
       time: booking.time || '9 AM - 11 AM',
       address: booking.address || '',
+      customerLocation: booking.customerLocation,
       specialRequest: booking.specialRequest || 'None',
       status: booking.status || 'Confirmed',
       createdDate,
       paymentId: booking.paymentId,
       orderId: booking.orderId,
       paymentStatus: booking.paymentStatus || (booking.paymentId ? 'Paid' : 'Pending'),
+      paymentMethod: booking.paymentMethod || (booking.paymentId ? 'Online (Razorpay)' : 'Pay After Service'),
+      paidAt: booking.paidAt,
       baseAmount: booking.baseAmount,
       gstRate: booking.gstRate,
       gstAmount: booking.gstAmount,
       totalAmount: booking.totalAmount,
+      isDeleted: false,
       assignedMechanic: booking.assignedMechanic,
     };
 
@@ -488,22 +492,160 @@ export const api = {
     return true;
   },
 
-  // Delete booking from Firebase Realtime Database
+  // Soft-delete booking (moves to Recycle Bin instead of permanent erasure)
   async deleteBooking(bookingId: string): Promise<boolean> {
+    const patch = {
+      isDeleted: true,
+      deletedAt: new Date().toISOString(),
+    };
+    try {
+      if (rtdb && bookingId) {
+        await update(ref(rtdb, `bookings/${bookingId}`), patch);
+      }
+    } catch (err) {
+      console.warn('Firebase RTDB soft-delete error:', err);
+    }
+    try {
+      if (db && bookingId) {
+        await setDoc(doc(db, 'bookings', bookingId), patch, { merge: true });
+      }
+    } catch (err) {
+      console.warn('Firestore soft-delete error:', err);
+    }
+
+    const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
+    setLocalItem(
+      STORAGE_KEY,
+      current.map((b) => (b.bookingId === bookingId ? { ...b, ...patch } : b))
+    );
+    return true;
+  },
+
+  // Restore booking from Recycle Bin back to active orders
+  async restoreBooking(bookingId: string): Promise<boolean> {
+    const patch = {
+      isDeleted: false,
+      deletedAt: null as unknown as string,
+    };
+    try {
+      if (rtdb && bookingId) {
+        await update(ref(rtdb, `bookings/${bookingId}`), {
+          isDeleted: false,
+          deletedAt: null,
+        });
+      }
+    } catch (err) {
+      console.warn('Firebase RTDB restoreBooking error:', err);
+    }
+    try {
+      if (db && bookingId) {
+        await setDoc(
+          doc(db, 'bookings', bookingId),
+          { isDeleted: false, deletedAt: null },
+          { merge: true }
+        );
+      }
+    } catch (err) {
+      console.warn('Firestore restoreBooking error:', err);
+    }
+
+    const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
+    setLocalItem(
+      STORAGE_KEY,
+      current.map((b) =>
+        b.bookingId === bookingId
+          ? { ...b, isDeleted: false, deletedAt: undefined }
+          : b
+      )
+    );
+    return true;
+  },
+
+  // Permanently delete booking from Firestore, RTDB, and localStorage
+  async permanentlyDeleteBooking(bookingId: string): Promise<boolean> {
     try {
       if (rtdb && bookingId) {
         await remove(ref(rtdb, `bookings/${bookingId}`));
       }
     } catch (err) {
-      console.warn('Firebase RTDB deleteBooking error:', err);
+      console.warn('Firebase RTDB permanentlyDeleteBooking error:', err);
+    }
+    try {
+      if (db && bookingId) {
+        const { deleteDoc } = await import('firebase/firestore');
+        await deleteDoc(doc(db, 'bookings', bookingId));
+      }
+    } catch (err) {
+      console.warn('Firestore permanentlyDeleteBooking error:', err);
     }
 
     const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
-    setLocalItem(STORAGE_KEY, current.filter((b) => b.bookingId !== bookingId));
+    setLocalItem(
+      STORAGE_KEY,
+      current.filter((b) => b.bookingId !== bookingId)
+    );
 
     const notifs = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
-    setLocalItem(PUSH_NOTIFICATIONS_KEY, notifs.filter((n) => n.bookingId !== bookingId));
+    setLocalItem(
+      PUSH_NOTIFICATIONS_KEY,
+      notifs.filter((n) => n.bookingId !== bookingId)
+    );
     return true;
+  },
+
+  // Update any booking field from Admin Edit modal
+  async updateBooking(
+    bookingId: string,
+    updates: Partial<BookingRecord>
+  ): Promise<boolean> {
+    const clean = cleanForFirebase({ ...updates, bookingId });
+    try {
+      if (rtdb && bookingId) {
+        await update(ref(rtdb, `bookings/${bookingId}`), clean);
+      }
+    } catch (err) {
+      console.warn('RTDB updateBooking error:', err);
+    }
+    try {
+      if (db && bookingId) {
+        await setDoc(doc(db, 'bookings', bookingId), clean, { merge: true });
+      }
+    } catch (err) {
+      console.warn('Firestore updateBooking error:', err);
+    }
+
+    const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
+    setLocalItem(
+      STORAGE_KEY,
+      current.map((b) => (b.bookingId === bookingId ? { ...b, ...clean } : b))
+    );
+    return true;
+  },
+
+  // Mark an existing Pay-Later booking as Paid on the exact same Booking ID
+  async markBookingPaid(
+    bookingId: string,
+    paymentInfo: {
+      paymentId: string;
+      orderId: string;
+      baseAmount: number;
+      gstRate: number;
+      gstAmount: number;
+      totalAmount: number;
+    }
+  ): Promise<boolean> {
+    const patch = {
+      paymentId: paymentInfo.paymentId,
+      orderId: paymentInfo.orderId,
+      paymentStatus: 'Paid' as const,
+      paymentMethod: 'Online (Razorpay)' as const,
+      paidAt: new Date().toISOString(),
+      baseAmount: paymentInfo.baseAmount,
+      gstRate: paymentInfo.gstRate,
+      gstAmount: paymentInfo.gstAmount,
+      totalAmount: paymentInfo.totalAmount,
+    };
+    return this.updateBooking(bookingId, patch);
   },
 
   // Notifications API from Firebase Realtime Database
@@ -712,6 +854,7 @@ export const api = {
   async createServiceOrder(payload: {
     baseAmount: number;
     amount?: number;
+    existingBookingRef?: string;
     currency?: string;
     customerName: string;
     customerEmail: string;
@@ -743,6 +886,42 @@ export const api = {
     return data;
   },
 
+  async createPayLaterBooking(payload: {
+    baseAmount: number;
+    packagePrice?: number;
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    bikeModel: string;
+    registrationNumber?: string;
+    serviceName: string;
+    slotDate: string;
+    slotTime: string;
+    address: string;
+    locationMapUrl?: string;
+  }): Promise<{
+    success: boolean;
+    bookingRef: string;
+    paymentStatus: 'Pending';
+    paymentMethod: 'Pay After Service';
+    baseAmount: number;
+    gstRate: number;
+    gstAmount: number;
+    totalAmount: number;
+    smsQueued?: boolean;
+  }> {
+    const res = await fetch(`${API_BASE_URL}/api/service/book-pay-later`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.bookingRef) {
+      throw new Error(data?.error || 'Could not create pay-later booking.');
+    }
+    return data;
+  },
+
   async verifyServicePaymentAndNotify(payload: {
     razorpay_order_id: string;
     razorpay_payment_id: string;
@@ -762,11 +941,13 @@ export const api = {
     slotDate: string;
     slotTime: string;
     address: string;
+    locationMapUrl?: string;
   }): Promise<{
     success: boolean;
     verified: boolean;
     bookingRef: string;
     smsSent: boolean;
+    smsQueued?: boolean;
   }> {
     const res = await fetch(`${API_BASE_URL}/api/service/verify-and-notify`, {
       method: 'POST',

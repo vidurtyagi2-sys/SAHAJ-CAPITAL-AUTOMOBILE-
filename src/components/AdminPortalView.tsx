@@ -25,6 +25,12 @@ import {
   Bell,
   BellRing,
   RefreshCw,
+  Pencil,
+  RotateCcw,
+  FileText,
+  ExternalLink,
+  X,
+  Clock,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -36,6 +42,10 @@ import {
   MechanicRecord,
   BookingPushAlert,
   AssignedMechanic,
+  SERVICE_PACKAGES,
+  SERVICE_TYPES,
+  PREFERRED_TIME_SLOTS,
+  VEHICLE_TYPES,
   calculateServiceGst,
   formatINR,
 } from '../config/siteConfig';
@@ -50,11 +60,19 @@ import {
   LinkedInIcon,
 } from './SocialMediaIcons';
 import { AdminPushNotificationSystem } from './AdminPushNotificationSystem';
+import { TaxInvoiceView } from './TaxInvoiceView';
+import { getGoogleMapsLocationUrl } from '../utils/razorpay';
 
 interface AdminPortalViewProps {
   bookings: BookingRecord[];
   onUpdateBookingStatus: (bookingId: string, newStatus: BookingStatus) => void;
+  onUpdateBooking?: (
+    bookingId: string,
+    updates: Partial<BookingRecord>
+  ) => Promise<void> | void;
   onDeleteBooking: (bookingId: string) => void;
+  onRestoreBooking?: (bookingId: string) => Promise<void> | void;
+  onPermanentlyDeleteBooking?: (bookingId: string) => Promise<void> | void;
   onExitAdmin: () => void;
   socialLinks: SocialLinks;
   onUpdateSocialLinks: (updated: SocialLinks) => void;
@@ -89,7 +107,10 @@ interface LoggedInUser {
 export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   bookings,
   onUpdateBookingStatus,
+  onUpdateBooking,
   onDeleteBooking,
+  onRestoreBooking,
+  onPermanentlyDeleteBooking,
   onExitAdmin,
   socialLinks,
   onUpdateSocialLinks,
@@ -149,9 +170,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // Dashboard Active Section ('bookings' | 'mechanics' | 'staff' | 'social')
+  // Dashboard Active Section ('bookings' | 'mechanics' | 'staff' | 'social' | 'recycle-bin')
   const [activeAdminSection, setActiveAdminSection] = useState<
-    'bookings' | 'mechanics' | 'staff' | 'social'
+    'bookings' | 'mechanics' | 'staff' | 'social' | 'recycle-bin'
   >('bookings');
 
   // Mechanic Management Form State
@@ -290,6 +311,169 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [permanentDeleteConfirmId, setPermanentDeleteConfirmId] = useState<string | null>(null);
+
+  // Invoice Modal State
+  const [invoiceModalBooking, setInvoiceModalBooking] = useState<BookingRecord | null>(null);
+
+  // Full Edit Booking Modal State
+  const [editModalBooking, setEditModalBooking] = useState<BookingRecord | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editDraft, setEditDraft] = useState({
+    customerName: '',
+    customerEmail: '',
+    phoneNumber: '',
+    vehicleType: 'Motorcycle',
+    brand: '',
+    model: '',
+    registrationNumber: '',
+    service: 'General Service',
+    packageId: 'basic-bike-service',
+    packageName: '',
+    baseAmount: '299',
+    paymentStatus: 'Pending' as 'Paid' | 'Pending',
+    paymentMethod: 'Pay After Service' as 'Online (Razorpay)' | 'Pay After Service',
+    paymentId: '',
+    status: 'New' as BookingStatus,
+    date: '',
+    time: '',
+    address: '',
+    locationAddress: '',
+    locationLat: '',
+    locationLng: '',
+    specialRequest: '',
+  });
+
+  const openEditModal = (booking: BookingRecord) => {
+    setEditModalBooking(booking);
+    setEditError('');
+    setEditDraft({
+      customerName: booking.customerName || '',
+      customerEmail: booking.customerEmail || '',
+      phoneNumber: booking.phoneNumber || '',
+      vehicleType: booking.vehicleType || 'Motorcycle',
+      brand: booking.brand || '',
+      model: booking.model || '',
+      registrationNumber: booking.registrationNumber || '',
+      service: booking.service || 'General Service',
+      packageId: booking.packageId || 'basic-bike-service',
+      packageName: booking.packageName || '',
+      baseAmount: String(booking.baseAmount ?? booking.packagePrice ?? 0),
+      paymentStatus: booking.paymentStatus === 'Paid' ? 'Paid' : 'Pending',
+      paymentMethod:
+        booking.paymentMethod ||
+        (booking.paymentStatus === 'Paid' ? 'Online (Razorpay)' : 'Pay After Service'),
+      paymentId: booking.paymentId || '',
+      status: booking.status || 'New',
+      date: booking.date || '',
+      time: booking.time || '',
+      address: booking.address || '',
+      locationAddress: booking.customerLocation?.address || '',
+      locationLat:
+        typeof booking.customerLocation?.lat === 'number'
+          ? String(booking.customerLocation.lat)
+          : '',
+      locationLng:
+        typeof booking.customerLocation?.lng === 'number'
+          ? String(booking.customerLocation.lng)
+          : '',
+      specialRequest: booking.specialRequest || '',
+    });
+  };
+
+  const handleSaveEditedBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModalBooking) return;
+    setEditError('');
+
+    const cleanName = editDraft.customerName.trim();
+    const cleanPhone = editDraft.phoneNumber.replace(/\D/g, '').slice(-10);
+    const parsedBase = Number(editDraft.baseAmount);
+
+    if (cleanName.length < 2) {
+      setEditError('Please enter a valid customer name.');
+      return;
+    }
+    if (!/^\d{10}$/.test(cleanPhone)) {
+      setEditError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!Number.isFinite(parsedBase) || parsedBase < 0) {
+      setEditError('Please enter a valid base price.');
+      return;
+    }
+
+    const gst = calculateServiceGst(parsedBase);
+    const latNum = editDraft.locationLat.trim() ? Number(editDraft.locationLat) : undefined;
+    const lngNum = editDraft.locationLng.trim() ? Number(editDraft.locationLng) : undefined;
+    const hasCoords =
+      typeof latNum === 'number' &&
+      Number.isFinite(latNum) &&
+      typeof lngNum === 'number' &&
+      Number.isFinite(lngNum);
+
+    const updatedLocation =
+      editDraft.locationAddress.trim() || hasCoords
+        ? {
+            address:
+              editDraft.locationAddress.trim() ||
+              editDraft.address.trim() ||
+              'Updated by Admin',
+            lat: hasCoords ? latNum : undefined,
+            lng: hasCoords ? lngNum : undefined,
+            source: (hasCoords
+              ? 'gps'
+              : editModalBooking.customerLocation?.source || 'manual') as 'gps' | 'manual',
+            capturedAt:
+              editModalBooking.customerLocation?.capturedAt ||
+              new Date().toISOString(),
+          }
+        : undefined;
+
+    const updates: Partial<BookingRecord> = {
+      customerName: cleanName,
+      customerEmail: editDraft.customerEmail.trim() || undefined,
+      phoneNumber: cleanPhone,
+      vehicleType: editDraft.vehicleType,
+      brand: editDraft.brand.trim(),
+      model: editDraft.model.trim(),
+      registrationNumber: editDraft.registrationNumber.trim().toUpperCase(),
+      service: editDraft.service,
+      packageId: editDraft.packageId,
+      packageName: editDraft.packageName.trim(),
+      packagePrice: gst.baseAmount,
+      baseAmount: gst.baseAmount,
+      gstRate: gst.gstRate,
+      gstAmount: gst.gstAmount,
+      totalAmount: gst.totalAmount,
+      paymentStatus: editDraft.paymentStatus,
+      paymentMethod: editDraft.paymentMethod,
+      paymentId: editDraft.paymentId.trim() || undefined,
+      paidAt:
+        editDraft.paymentStatus === 'Paid'
+          ? editModalBooking.paidAt || new Date().toISOString()
+          : undefined,
+      status: editDraft.status,
+      date: editDraft.date,
+      time: editDraft.time,
+      address: editDraft.address.trim(),
+      customerLocation: updatedLocation,
+      specialRequest: editDraft.specialRequest.trim(),
+    };
+
+    setEditSaving(true);
+    try {
+      if (onUpdateBooking) {
+        await onUpdateBooking(editModalBooking.bookingId, updates);
+      }
+      setEditModalBooking(null);
+    } catch {
+      setEditError('Failed to save changes. Please try again.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   // Create Staff ID Form State
   const [newStaffName, setNewStaffName] = useState('');
@@ -441,7 +625,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   };
 
   const handleExportCSV = () => {
-    if (bookings.length === 0) return;
+    const activeOnly = bookings.filter((b) => !b.isDeleted);
+    if (activeOnly.length === 0) return;
     const headers = [
       'Booking ID',
       'Customer Name',
@@ -453,7 +638,12 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       'Registration No',
       'Service',
       'Package',
-      'Price (INR)',
+      'Base Price (INR)',
+      'GST 18% (INR)',
+      'Total Payable (INR)',
+      'Payment Status',
+      'Payment Method',
+      'Payment ID',
       'Preferred Date',
       'Preferred Time',
       'Address',
@@ -461,25 +651,33 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       'Status',
       'Created Date',
     ];
-    const rows = bookings.map((b) => [
-      b.bookingId,
-      `"${b.customerName.replace(/"/g, '""')}"`,
-      `"${(b.customerEmail || '').replace(/"/g, '""')}"`,
-      b.phoneNumber,
-      b.vehicleType,
-      b.brand,
-      `"${b.model.replace(/"/g, '""')}"`,
-      b.registrationNumber,
-      b.service,
-      `"${b.packageName.replace(/"/g, '""')}"`,
-      b.packagePrice,
-      b.date,
-      b.time,
-      `"${b.address.replace(/"/g, '""')}"`,
-      `"${b.specialRequest.replace(/"/g, '""')}"`,
-      b.status,
-      `"${b.createdDate}"`,
-    ]);
+    const rows = activeOnly.map((b) => {
+      const gst = calculateServiceGst(b.baseAmount ?? b.packagePrice);
+      return [
+        b.bookingId,
+        `"${b.customerName.replace(/"/g, '""')}"`,
+        `"${(b.customerEmail || '').replace(/"/g, '""')}"`,
+        b.phoneNumber,
+        b.vehicleType,
+        b.brand,
+        `"${b.model.replace(/"/g, '""')}"`,
+        b.registrationNumber,
+        b.service,
+        `"${b.packageName.replace(/"/g, '""')}"`,
+        gst.baseAmount,
+        b.gstAmount ?? gst.gstAmount,
+        b.totalAmount ?? gst.totalAmount,
+        b.paymentStatus || 'Pending',
+        b.paymentMethod || 'Pay After Service',
+        b.paymentId || '',
+        b.date,
+        b.time,
+        `"${b.address.replace(/"/g, '""')}"`,
+        `"${(b.specialRequest || '').replace(/"/g, '""')}"`,
+        b.status,
+        `"${b.createdDate}"`,
+      ];
+    });
 
     const csvContent =
       'data:text/csv;charset=utf-8,' +
@@ -627,7 +825,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   // ============================================================================
   // SCREEN B: FULL ADMIN & STAFF DASHBOARD
   // ============================================================================
-  const filteredBookings = bookings.filter((b) => {
+  const activeBookings = bookings.filter((b) => !b.isDeleted);
+  const recycledBookings = bookings.filter((b) => Boolean(b.isDeleted));
+
+  const filteredBookings = activeBookings.filter((b) => {
     const matchesStatus = statusFilter === 'All' || b.status === statusFilter;
     const q = searchQuery.toLowerCase().trim();
     const matchesQuery =
@@ -642,7 +843,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   });
 
   const countByStatus = (status: BookingStatus) =>
-    bookings.filter((b) => b.status === status).length;
+    activeBookings.filter((b) => b.status === status).length;
 
   return (
     <div className="py-5 sm:py-8 space-y-6 pb-12 text-black">
@@ -730,7 +931,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           }`}
         >
           <ClipboardList className="w-4 h-4 text-black" />
-          <span>All Service Bookings ({bookings.length})</span>
+          <span>All Service Bookings ({activeBookings.length})</span>
         </button>
 
         <button
@@ -780,6 +981,23 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           <YouTubeIcon className="w-4 h-4" />
           <LinkedInIcon className="w-4 h-4" />
           <span>Social Media Links</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveAdminSection('recycle-bin')}
+          className={`flex-1 sm:flex-initial min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeAdminSection === 'recycle-bin'
+              ? 'bg-black text-white border border-black shadow-xs'
+              : 'text-black hover:bg-neutral-100 border border-neutral-300'
+          }`}
+        >
+          <Trash2
+            className={`w-4 h-4 ${
+              activeAdminSection === 'recycle-bin' ? 'text-white' : 'text-[#DC2626]'
+            }`}
+          />
+          <span>Recycle Bin ({recycledBookings.length})</span>
         </button>
       </div>
 
@@ -982,7 +1200,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               ) : (
                 <div className="space-y-3">
                   {mechanics.map((mech) => {
-                    const assignedCount = bookings.filter(
+                    const assignedCount = activeBookings.filter(
                       (b) => b.assignedMechanicId === mech.id
                     ).length;
 
@@ -1446,7 +1664,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 Total Bookings
               </span>
               <span className="text-2xl font-extrabold text-black tabular-nums mt-0.5 block">
-                {bookings.length}
+                {activeBookings.length}
               </span>
             </div>
             <div className="bg-red-50/70 rounded-2xl border border-red-200 p-4">
@@ -1536,22 +1754,51 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       <span className="font-extrabold text-black">
                         Status: {booking.status}
                       </span>
-                      {booking.paymentId && (
+                      {booking.paymentStatus === 'Paid' ? (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="px-2 py-0.5 rounded-md bg-green-100 border border-green-400 text-green-900 font-mono text-[11px] font-extrabold">
-                            Paid ({booking.paymentId})
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-400 text-emerald-900 font-mono text-[11px] font-extrabold inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            PAID{booking.paymentId ? ` (${booking.paymentId})` : ''}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-400 text-amber-900 text-[11px] font-extrabold inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            PENDING - {booking.paymentMethod || 'Pay After Service'}
                           </span>
                         </>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceModalBooking(booking)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 text-black text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        title="View / Print Tax Invoice"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#DC2626]" />
+                        <span>Invoice</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(booking)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        title="Edit booking details"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+
                       <label
                         htmlFor={`status-${booking.bookingId}`}
-                        className="text-xs font-extrabold text-black"
+                        className="text-xs font-extrabold text-black sr-only sm:not-sr-only"
                       >
-                        Update Status:
+                        Status:
                       </label>
                       <select
                         id={`status-${booking.bookingId}`}
@@ -1579,9 +1826,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                               onDeleteBooking(booking.bookingId);
                               setDeleteConfirmId(null);
                             }}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#DC2626] text-black text-xs font-extrabold cursor-pointer"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#DC2626] text-white text-xs font-extrabold cursor-pointer"
                           >
-                            Confirm Delete
+                            Move to Bin
                           </button>
                           <button
                             type="button"
@@ -1595,7 +1842,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteConfirmId(booking.bookingId)}
-                          aria-label={`Delete booking ${booking.bookingId}`}
+                          aria-label={`Move booking ${booking.bookingId} to Recycle Bin`}
+                          title="Move to Recycle Bin"
                           className="min-h-[38px] min-w-[38px] rounded-xl border border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 flex items-center justify-center text-black cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4 text-[#DC2626]" />
@@ -1704,6 +1952,33 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         <MapPin className="w-3.5 h-3.5 text-[#DC2626] shrink-0 mt-0.5" />
                         <span>{booking.address}</span>
                       </span>
+                      {booking.customerLocation && (
+                        <div className="mt-2 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600 block">
+                            Captured Location ({booking.customerLocation.source === 'gps' ? 'Live GPS' : 'Manual Area'})
+                          </span>
+                          <span className="text-[11px] font-semibold text-black block leading-snug">
+                            {booking.customerLocation.address}
+                          </span>
+                          {(() => {
+                            const mapUrl = getGoogleMapsLocationUrl(
+                              booking.customerLocation?.lat,
+                              booking.customerLocation?.lng
+                            );
+                            return mapUrl ? (
+                              <a
+                                href={mapUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#DC2626] hover:underline pt-0.5"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Open in Google Maps</span>
+                              </a>
+                            ) : null;
+                          })()}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1852,6 +2127,138 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         </>
       )}
 
+      {/* ==================================================================== */}
+      {/* TAB: RECYCLE BIN (SOFT-DELETED BOOKINGS)                             */}
+      {/* ==================================================================== */}
+      {activeAdminSection === 'recycle-bin' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-3xl border border-neutral-300 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5 text-[#DC2626]" />
+              </div>
+              <div>
+                <h2 className="text-lg font-extrabold text-black">
+                  Recycle Bin ({recycledBookings.length})
+                </h2>
+                <p className="text-xs font-medium text-neutral-600">
+                  Deleted bookings are stored safely here. Restore them anytime or delete permanently.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveAdminSection('bookings')}
+              className="min-h-[40px] px-4 rounded-xl border border-neutral-300 hover:bg-neutral-100 text-xs font-extrabold text-black cursor-pointer self-start sm:self-center"
+            >
+              &larr; Back to Active Bookings
+            </button>
+          </div>
+
+          {recycledBookings.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-neutral-300 p-10 text-center space-y-2">
+              <Trash2 className="w-8 h-8 text-neutral-400 mx-auto" />
+              <p className="text-base font-extrabold text-black">
+                Recycle Bin is Empty
+              </p>
+              <p className="text-xs text-neutral-600 font-medium">
+                When you delete a booking from the Active Bookings tab, it will move here first.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recycledBookings.map((booking) => {
+                const gst = calculateServiceGst(
+                  booking.baseAmount ?? booking.packagePrice
+                );
+                const total = booking.totalAmount ?? gst.totalAmount;
+                return (
+                  <div
+                    key={booking.bookingId}
+                    className="bg-white rounded-2xl border border-neutral-300 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-extrabold text-sm text-black">
+                          {booking.bookingId}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-300 text-neutral-700 font-bold text-[11px]">
+                          Deleted:{' '}
+                          {booking.deletedAt
+                            ? new Date(booking.deletedAt).toLocaleString('en-IN')
+                            : 'Recently'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold border ${
+                            booking.paymentStatus === 'Paid'
+                              ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                              : 'bg-amber-100 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          {booking.paymentStatus === 'Paid' ? 'PAID' : 'PENDING'}
+                        </span>
+                      </div>
+                      <p className="text-sm font-extrabold text-black">
+                        {booking.customerName} (+91 {booking.phoneNumber}) ·{' '}
+                        {booking.brand} {booking.model}
+                      </p>
+                      <p className="text-xs font-semibold text-neutral-700">
+                        {booking.packageName} · Slot: {booking.date} ({booking.time}) · Total:{' '}
+                        <strong className="text-[#DC2626] tabular-nums">
+                          {formatINR(total)}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onRestoreBooking?.(booking.bookingId)}
+                        className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore Booking</span>
+                      </button>
+
+                      {permanentDeleteConfirmId === booking.bookingId ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onPermanentlyDeleteBooking?.(booking.bookingId);
+                              setPermanentDeleteConfirmId(null);
+                            }}
+                            className="min-h-[40px] px-3.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            Yes, Delete Forever
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPermanentDeleteConfirmId(null)}
+                            className="min-h-[40px] px-3 rounded-xl border border-neutral-300 text-black text-xs font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPermanentDeleteConfirmId(booking.bookingId)}
+                          className="min-h-[40px] px-3.5 rounded-xl border border-[#DC2626] bg-red-50 hover:bg-red-100 text-[#DC2626] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Permanently</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Real-time Push Notification Floating Side Button, Toast & Drawer System */}
       <AdminPushNotificationSystem
         notifications={notifications}
@@ -1996,6 +2403,474 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   className="min-h-[44px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-70"
                 >
                   {assignSaving ? 'Saving...' : 'Save & Notify Live'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TAX INVOICE MODAL */}
+      {invoiceModalBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tax Invoice"
+        >
+          <div className="bg-white w-full max-w-3xl rounded-3xl border-2 border-[#DC2626] p-4 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <TaxInvoiceView
+              booking={invoiceModalBooking}
+              compactModal
+              onClose={() => setInvoiceModalBooking(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* FULL EDIT BOOKING / ORDER MODAL */}
+      {editModalBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Booking"
+        >
+          <div className="bg-white w-full max-w-2xl rounded-3xl border-2 border-[#DC2626] p-5 sm:p-6 shadow-2xl space-y-4 text-black max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-neutral-200 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-black">
+                  Edit Booking / Order
+                </h3>
+                <p className="text-xs font-semibold text-neutral-600">
+                  Order ID:{' '}
+                  <span className="font-mono font-extrabold text-[#DC2626]">
+                    {editModalBooking.bookingId}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditModalBooking(null)}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-neutral-300 flex items-center justify-center hover:bg-neutral-100 cursor-pointer"
+                aria-label="Close edit modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-[#DC2626] text-xs font-bold text-black flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditedBooking} className="space-y-4">
+              {/* Customer Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Customer Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editDraft.customerName}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, customerName: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Mobile Number *
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    required
+                    value={editDraft.phoneNumber}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        phoneNumber: e.target.value.replace(/\D/g, ''),
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={editDraft.customerEmail}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, customerEmail: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+              </div>
+
+              {/* Vehicle Fields */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Vehicle Type
+                  </label>
+                  <select
+                    value={editDraft.vehicleType}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, vehicleType: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    {VEHICLE_TYPES.map((vt) => (
+                      <option key={vt} value={vt}>
+                        {vt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Brand
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.brand}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, brand: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Model
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.model}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, model: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Reg No
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.registrationNumber}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        registrationNumber: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+              </div>
+
+              {/* Service & Package */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Service Type
+                  </label>
+                  <select
+                    value={editDraft.service}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, service: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    {SERVICE_TYPES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Service Package
+                  </label>
+                  <select
+                    value={editDraft.packageId}
+                    onChange={(e) => {
+                      const pkg = SERVICE_PACKAGES.find((p) => p.id === e.target.value);
+                      if (pkg) {
+                        setEditDraft({
+                          ...editDraft,
+                          packageId: pkg.id,
+                          packageName: pkg.name,
+                          baseAmount: String(pkg.price),
+                        });
+                      }
+                    }}
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    {SERVICE_PACKAGES.map((pkg) => (
+                      <option key={pkg.id} value={pkg.id}>
+                        {pkg.name} (₹{pkg.price} + 18% GST)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Pricing & Live 18% GST */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-red-50/60 border border-red-200">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Base Price (₹ before GST)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editDraft.baseAmount}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, baseAmount: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 bg-white text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div className="flex flex-col justify-center text-xs space-y-0.5 tabular-nums">
+                  {(() => {
+                    const gst = calculateServiceGst(Number(editDraft.baseAmount) || 0);
+                    return (
+                      <>
+                        <span className="font-semibold text-neutral-700">
+                          CGST (9%): {formatINR(gst.cgstAmount)} · SGST (9%):{' '}
+                          {formatINR(gst.sgstAmount)}
+                        </span>
+                        <span className="font-extrabold text-black">
+                          Total GST (18%): {formatINR(gst.gstAmount)}
+                        </span>
+                        <span className="text-sm font-extrabold text-[#DC2626]">
+                          Grand Total: {formatINR(gst.totalAmount)}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* Payment & Booking Status */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Payment Status
+                  </label>
+                  <select
+                    value={editDraft.paymentStatus}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        paymentStatus: e.target.value as 'Paid' | 'Pending',
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    <option value="Pending">Pending</option>
+                    <option value="Paid">Paid</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Payment Method
+                  </label>
+                  <select
+                    value={editDraft.paymentMethod}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        paymentMethod: e.target.value as
+                          | 'Online (Razorpay)'
+                          | 'Pay After Service',
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    <option value="Pay After Service">Pay After Service</option>
+                    <option value="Online (Razorpay)">Online (Razorpay)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Payment ID
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.paymentId}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, paymentId: e.target.value })
+                    }
+                    placeholder="pay_..."
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Booking Status
+                  </label>
+                  <select
+                    value={editDraft.status}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        status: e.target.value as BookingStatus,
+                      })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    {BOOKING_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Date, Time & Address */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Service Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editDraft.date}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, date: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Time Slot
+                  </label>
+                  <select
+                    value={editDraft.time}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, time: e.target.value })
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    {PREFERRED_TIME_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-extrabold text-black mb-1">
+                  Service Address / Landmark
+                </label>
+                <input
+                  type="text"
+                  value={editDraft.address}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, address: e.target.value })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              {/* Captured GPS Location */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Captured Location Area
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.locationAddress}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        locationAddress: e.target.value,
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Latitude
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.locationLat}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, locationLat: e.target.value })
+                    }
+                    placeholder="28.63..."
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-black mb-1">
+                    Longitude
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.locationLng}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, locationLng: e.target.value })
+                    }
+                    placeholder="77.43..."
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-neutral-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-extrabold text-black mb-1">
+                  Notes / Special Request
+                </label>
+                <textarea
+                  rows={2}
+                  value={editDraft.specialRequest}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, specialRequest: e.target.value })
+                  }
+                  className="w-full p-3 rounded-xl border border-neutral-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditModalBooking(null)}
+                  className="min-h-[44px] rounded-xl border border-neutral-300 hover:bg-neutral-100 text-xs font-extrabold text-black cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="min-h-[44px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-70"
+                >
+                  {editSaving ? 'Saving Changes...' : 'Save All Changes'}
                 </button>
               </div>
             </form>

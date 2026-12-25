@@ -18,6 +18,7 @@ import {
   LogOut,
   ArrowUp,
   Compass,
+  Menu,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './firebase';
@@ -55,6 +56,7 @@ import { AdminPortalView } from './components/AdminPortalView';
 import { MyBookingsView } from './components/MyBookingsView';
 import { LegalModal, LegalModalType } from './components/LegalModals';
 import { playNotificationChime } from './components/AdminPushNotificationSystem';
+import { CustomerAuthModal } from './components/CustomerAuthModal';
 import { api } from './config/api';
 
 type ActiveTab = 'home' | 'book' | 'track' | 'packages' | 'contact' | 'admin-login';
@@ -189,6 +191,7 @@ export default function App() {
     useState<ServicePackage | null>(null);
 
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
+  const [showHeaderAuthModal, setShowHeaderAuthModal] = useState<boolean>(false);
   const [showScrollTop, setShowScrollTop] = useState<boolean>(false);
 
   useEffect(() => {
@@ -328,7 +331,7 @@ export default function App() {
         setBookings((prev) => {
           const prevIds = new Set(prev.map((b) => b.bookingId));
           const newArrivals = freshBookings.filter(
-            (b) => !prevIds.has(b.bookingId)
+            (b) => !prevIds.has(b.bookingId) && !b.isDeleted
           );
 
           // Real customer booking arrived from another device!
@@ -629,12 +632,48 @@ export default function App() {
     api.updateBookingStatus(bookingId, newStatus);
   };
 
+  const handleUpdateBooking = async (
+    bookingId: string,
+    updates: Partial<BookingRecord>
+  ) => {
+    setBookings((prev) =>
+      prev.map((b) => (b.bookingId === bookingId ? { ...b, ...updates } : b))
+    );
+    await api.updateBooking(bookingId, updates);
+  };
+
   const handleDeleteBooking = (bookingId: string) => {
-    setBookings((prev) => prev.filter((b) => b.bookingId !== bookingId));
+    const deletedAt = new Date().toISOString();
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.bookingId === bookingId
+          ? { ...b, isDeleted: true, deletedAt }
+          : b
+      )
+    );
     setPushNotifications((prev) =>
       prev.filter((n) => n.bookingId !== bookingId)
     );
     api.deleteBooking(bookingId);
+  };
+
+  const handleRestoreBooking = async (bookingId: string) => {
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.bookingId === bookingId
+          ? { ...b, isDeleted: false, deletedAt: undefined }
+          : b
+      )
+    );
+    await api.restoreBooking(bookingId);
+  };
+
+  const handlePermanentlyDeleteBooking = async (bookingId: string) => {
+    setBookings((prev) => prev.filter((b) => b.bookingId !== bookingId));
+    setPushNotifications((prev) =>
+      prev.filter((n) => n.bookingId !== bookingId)
+    );
+    await api.permanentlyDeleteBooking(bookingId);
   };
 
   return (
@@ -727,11 +766,41 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => {
+              if (customerAccount) {
+                setIsMenuOpen(true);
+              } else {
+                setShowHeaderAuthModal(true);
+              }
+            }}
+            aria-label={customerAccount ? 'Customer Profile' : 'Customer Login'}
+            title={
+              customerAccount
+                ? `Logged in as ${customerAccount.name}`
+                : 'Customer Login'
+            }
+            className={`min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer relative ${
+              customerAccount
+                ? 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                : 'border-[#DC2626] bg-red-50 hover:bg-red-100 text-black'
+            }`}
+          >
+            <UserCheck className="w-5 h-5" />
+            {customerAccount && (
+              <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white" />
+            )}
+            <span className="sr-only">
+              {customerAccount ? 'Customer Profile' : 'Customer Login'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsMenuOpen(true)}
             aria-label="Open menu"
-            className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border border-[#DC2626] bg-red-50 hover:bg-red-100 text-black flex items-center justify-center transition-colors cursor-pointer relative"
+            className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer"
           >
-            <UserCheck className="w-5 h-5 text-black" />
+            <Menu className="w-5 h-5 text-black" />
             <span className="sr-only">Navigation Menu</span>
           </button>
         </div>
@@ -785,7 +854,10 @@ export default function App() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => handleNavigateTab('book')}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      setShowHeaderAuthModal(true);
+                    }}
                     className="mt-2 w-full py-2.5 px-3 rounded-xl bg-red-50 border border-[#DC2626] text-xs font-extrabold text-black flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <CustomerLoginIcon className="w-5 h-5" />
@@ -994,7 +1066,10 @@ export default function App() {
           <AdminPortalView
             bookings={bookings}
             onUpdateBookingStatus={handleUpdateBookingStatus}
+            onUpdateBooking={handleUpdateBooking}
             onDeleteBooking={handleDeleteBooking}
+            onRestoreBooking={handleRestoreBooking}
+            onPermanentlyDeleteBooking={handlePermanentlyDeleteBooking}
             onExitAdmin={() => handleNavigateTab('home')}
             socialLinks={socialLinks}
             onUpdateSocialLinks={handleUpdateSocialLinks}
@@ -1362,6 +1437,13 @@ export default function App() {
       <LegalModal
         type={legalModalType}
         onClose={() => setLegalModalType(null)}
+      />
+
+      {/* CLEAN CUSTOMER LOGIN MODAL (Opened from Header Profile Icon) */}
+      <CustomerAuthModal
+        isOpen={showHeaderAuthModal}
+        onClose={() => setShowHeaderAuthModal(false)}
+        onAuthSuccess={handleCustomerLogin}
       />
       </div>
     </div>

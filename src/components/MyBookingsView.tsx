@@ -13,8 +13,12 @@ import {
   Loader2,
   UserCheck,
   ShieldCheck,
+  CreditCard,
+  FileText,
+  X,
 } from 'lucide-react';
 import {
+  BUSINESS_CONFIG,
   BookingRecord,
   CustomerAccount,
   calculateServiceGst,
@@ -26,6 +30,13 @@ import { CallIcon } from './CallIcon';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { CustomerLoginIcon } from './CustomerLoginIcon';
 import { CustomerAuthModal } from './CustomerAuthModal';
+import { TaxInvoiceView } from './TaxInvoiceView';
+import {
+  loadRazorpayScript,
+  getGoogleMapsLocationUrl,
+  RazorpayOptions,
+  RazorpayResponse,
+} from '../utils/razorpay';
 
 interface MyBookingsViewProps {
   customerAccount: CustomerAccount | null;
@@ -43,9 +54,8 @@ const getMechanicDisplay = (booking: BookingRecord) => {
   const phone = phoneRaw.replace(/\D/g, '').slice(-10);
   const experience = booking.assignedMechanic?.experience;
   const note = booking.assignedMechanic?.note;
-  const assignedAt = booking.assignedMechanic?.assignedAt;
   if (!name) return null;
-  return { name, phone, experience, note, assignedAt };
+  return { name, phone, experience, note };
 };
 
 export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
@@ -72,6 +82,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [myBookings, setMyBookings] = useState<BookingRecord[]>([]);
   const [loadingAccountBookings, setLoadingAccountBookings] = useState(false);
 
+  // Pay Pending Amount + Invoice modal state
+  const [payingBookingId, setPayingBookingId] = useState<string | null>(null);
+  const [payFeedback, setPayFeedback] = useState<{
+    bookingId: string;
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [invoiceBooking, setInvoiceBooking] = useState<BookingRecord | null>(null);
+
   // Auto-run lookup if arriving straight from Confirmation Slip "Track Booking"
   useEffect(() => {
     if (initialTrackBookingId && initialTrackPhone) {
@@ -83,11 +102,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       api
         .findBookingByIdAndPhone(initialTrackBookingId, initialTrackPhone)
         .then((found) => {
-          if (found) {
+          if (found && !found.isDeleted) {
             setTrackedBooking(found);
           } else {
             setSearchError(
-              'No booking found matching that Booking ID and Mobile Number.'
+              'No active booking found matching that Booking ID and Mobile Number.'
             );
           }
         })
@@ -98,11 +117,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   }, [initialTrackBookingId, initialTrackPhone]);
 
-  // Live Firestore onSnapshot subscription for tracked guest booking
+  // Live Firestore onSnapshot subscription for tracked booking
   useEffect(() => {
     if (!trackedBookingId) return;
     const unsub = api.subscribeBookingById(trackedBookingId, (fresh) => {
-      if (fresh) {
+      if (fresh && !fresh.isDeleted) {
         setTrackedBooking(fresh);
       }
     });
@@ -119,27 +138,24 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     setLoadingAccountBookings(true);
     let active = true;
 
-    // Initial RTDB/local load so UI fills immediately
     api
       .getCustomerBookings(customerAccount.email, customerAccount.id)
       .then((initial) => {
         if (!active) return;
-        if (initial.length > 0) {
-          setMyBookings(initial);
+        const activeOnly = initial.filter((b) => !b.isDeleted);
+        if (activeOnly.length > 0) {
+          setMyBookings(activeOnly);
         }
       })
       .finally(() => {
         if (active) setLoadingAccountBookings(false);
       });
 
-    // Live Firestore onSnapshot listener
     const unsubFs = api.subscribeCustomerBookingsFirestore(
       customerAccount.email,
       (freshList) => {
         if (!active) return;
-        if (freshList.length > 0) {
-          setMyBookings(freshList);
-        }
+        setMyBookings(freshList.filter((b) => !b.isDeleted));
         setLoadingAccountBookings(false);
       }
     );
@@ -170,12 +186,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     setIsSearching(true);
     try {
       const found = await api.findBookingByIdAndPhone(cleanId, cleanPhone);
-      if (found) {
+      if (found && !found.isDeleted) {
         setTrackedBooking(found);
         setTrackedBookingId(found.bookingId);
       } else {
         setSearchError(
-          'No booking matched this Booking ID and Mobile Number. Please double-check both details.'
+          'No active booking matched this Booking ID and Mobile Number.'
         );
       }
     } catch {
@@ -185,8 +201,155 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   };
 
+  // Pay Pending Amount later on the EXACT same Booking ID
+  const handlePayPendingAmount = async (booking: BookingRecord) => {
+    const gst = calculateServiceGst(booking.baseAmount ?? booking.packagePrice);
+    const mapUrl = getGoogleMapsLocationUrl(
+      booking.customerLocation?.lat,
+      booking.customerLocation?.lng
+    );
+
+    setPayingBookingId(booking.bookingId);
+    setPayFeedback(null);
+
+    try {
+      const sdkLoaded = await loadRazorpayScript();
+      if (!sdkLoaded || !window.Razorpay) {
+        throw new Error('Could not load Razorpay Checkout. Check your connection.');
+      }
+
+      const order = await api.createServiceOrder({
+        baseAmount: gst.baseAmount,
+        existingBookingRef: booking.bookingId,
+        currency: 'INR',
+        customerName: booking.customerName,
+        customerEmail: booking.customerEmail || customerAccount?.email || '',
+        customerPhone: booking.phoneNumber,
+        bikeModel: `${booking.brand} ${booking.model}`,
+        serviceName: booking.packageName,
+        slotDate: booking.date,
+        slotTime: booking.time,
+      });
+
+      const serverBase = order.baseAmount ?? gst.baseAmount;
+      const serverGstRate = order.gstRate ?? gst.gstRate;
+      const serverGstAmount = order.gstAmount ?? gst.gstAmount;
+      const serverTotal = order.totalAmount ?? gst.totalAmount;
+
+      await new Promise<void>((resolve, reject) => {
+        const options: RazorpayOptions = {
+          key: order.keyId,
+          amount: order.amount,
+          currency: order.currency,
+          name: BUSINESS_CONFIG.name,
+          description: `Pending Payment — ${booking.bookingId}`,
+          order_id: order.orderId,
+          prefill: {
+            name: booking.customerName,
+            email: booking.customerEmail || customerAccount?.email || '',
+            contact: `+91${booking.phoneNumber}`,
+          },
+          notes: {
+            bookingRef: booking.bookingId,
+          },
+          theme: { color: '#DC2626' },
+          handler: async (response: RazorpayResponse) => {
+            try {
+              await api.verifyServicePaymentAndNotify({
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+                bookingRef: booking.bookingId,
+                customerName: booking.customerName,
+                customerEmail:
+                  booking.customerEmail || customerAccount?.email || '',
+                customerPhone: booking.phoneNumber,
+                bikeModel: `${booking.brand} ${booking.model}`,
+                registrationNumber: booking.registrationNumber,
+                serviceName: booking.packageName,
+                packagePrice: serverBase,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
+                slotDate: booking.date,
+                slotTime: booking.time,
+                address: booking.address,
+                locationMapUrl: mapUrl || undefined,
+              });
+
+              await api.markBookingPaid(booking.bookingId, {
+                paymentId: response.razorpay_payment_id,
+                orderId: response.razorpay_order_id,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
+              });
+
+              const updated: BookingRecord = {
+                ...booking,
+                paymentStatus: 'Paid',
+                paymentMethod: 'Online (Razorpay)',
+                paymentId: response.razorpay_payment_id,
+                orderId: response.razorpay_order_id,
+                baseAmount: serverBase,
+                gstRate: serverGstRate,
+                gstAmount: serverGstAmount,
+                totalAmount: serverTotal,
+                paidAt: new Date().toISOString(),
+              };
+
+              setMyBookings((prev) =>
+                prev.map((b) =>
+                  b.bookingId === booking.bookingId ? updated : b
+                )
+              );
+              if (trackedBooking?.bookingId === booking.bookingId) {
+                setTrackedBooking(updated);
+              }
+              setInvoiceBooking(updated);
+              setPayFeedback({
+                bookingId: booking.bookingId,
+                type: 'success',
+                message: `Payment received! ${booking.bookingId} is now marked as PAID.`,
+              });
+              resolve();
+            } catch (err) {
+              reject(err);
+            }
+          },
+          modal: {
+            ondismiss: () =>
+              reject(new Error('Payment cancelled before completion.')),
+          },
+        };
+
+        const rzp = new window.Razorpay!(options);
+        rzp.on('payment.failed', (failureRes: any) => {
+          reject(
+            new Error(failureRes?.error?.description || 'Payment failed.')
+          );
+        });
+        rzp.open();
+      });
+    } catch (err: any) {
+      setPayFeedback({
+        bookingId: booking.bookingId,
+        type: 'error',
+        message: err?.message || 'Unable to process pending payment.',
+      });
+    } finally {
+      setPayingBookingId(null);
+    }
+  };
+
   const renderBookingCard = (booking: BookingRecord) => {
     const mechanic = getMechanicDisplay(booking);
+    const gst = calculateServiceGst(booking.baseAmount ?? booking.packagePrice);
+    const total = booking.totalAmount ?? gst.totalAmount;
+    const isPaid = booking.paymentStatus === 'Paid';
+    const isPendingPayment = !isPaid && booking.status !== 'Cancelled';
 
     return (
       <div
@@ -197,7 +360,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-neutral-200">
           <div>
             <span className="text-[11px] font-bold text-neutral-500 block">
-              Booking ID
+              Order / Booking ID
             </span>
             <span className="font-mono font-extrabold text-lg text-[#DC2626] tracking-wide">
               {booking.bookingId}
@@ -210,31 +373,67 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            {booking.paymentStatus === 'Paid' && (() => {
-              const gst = calculateServiceGst(
-                booking.baseAmount ?? booking.packagePrice
-              );
-              const total = booking.totalAmount ?? gst.totalAmount;
-              return (
-                <span className="px-2.5 py-1 rounded-lg bg-green-100 border border-green-400 text-green-900 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Paid {formatINR(total)} (incl. 18% GST)
-                </span>
-              );
-            })()}
-            <span
-              className={`px-3 py-1 rounded-lg text-xs font-extrabold border ${
-                booking.status === 'Mechanic Assigned' ||
-                booking.status === 'Assigned'
-                  ? 'bg-red-100 border-[#DC2626] text-black'
-                  : booking.status === 'Completed'
-                  ? 'bg-green-100 border-green-500 text-green-900'
-                  : 'bg-neutral-100 border-neutral-300 text-black'
-              }`}
-            >
+            {isPaid ? (
+              <span className="px-2.5 py-1 rounded-lg bg-green-100 border border-green-400 text-green-900 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                PAID {formatINR(total)}
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-400 text-amber-900 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
+                <Clock className="w-3.5 h-3.5" />
+                Pending {formatINR(total)}
+              </span>
+            )}
+            <span className="px-3 py-1 rounded-lg text-xs font-extrabold border bg-neutral-100 border-neutral-300 text-black">
               {booking.status}
             </span>
           </div>
+        </div>
+
+        {/* Inline payment feedback */}
+        {payFeedback?.bookingId === booking.bookingId && (
+          <div
+            role="alert"
+            className={`p-3 rounded-xl border text-xs font-bold flex items-start gap-2 ${
+              payFeedback.type === 'success'
+                ? 'bg-green-50 border-green-500 text-green-900'
+                : 'bg-red-50 border-[#DC2626] text-black'
+            }`}
+          >
+            {payFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+            )}
+            <span>{payFeedback.message}</span>
+          </div>
+        )}
+
+        {/* Pay Pending Amount + View Invoice Buttons */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isPendingPayment && (
+            <button
+              type="button"
+              disabled={payingBookingId === booking.bookingId}
+              onClick={() => handlePayPendingAmount(booking)}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-70"
+            >
+              {payingBookingId === booking.bookingId ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CreditCard className="w-4 h-4" />
+              )}
+              <span>Pay Pending Amount ({formatINR(total)})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setInvoiceBooking(booking)}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            <span>View / Print Tax Invoice</span>
+          </button>
         </div>
 
         {/* Highlighted Assigned Mechanic Card */}
@@ -287,7 +486,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 </a>
                 <a
                   href={`https://wa.me/91${mechanic.phone}?text=${encodeURIComponent(
-                    `Hello ${mechanic.name}, I am contacting you regarding my SCA Service Booking ID: ${booking.bookingId} (${booking.brand} ${booking.model}).`
+                    `Hello ${mechanic.name}, regarding my SCA Service Booking ID: ${booking.bookingId} (${booking.brand} ${booking.model}).`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -309,7 +508,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 Mechanic Assignment in Progress
               </span>
               <span className="text-xs font-medium text-neutral-600">
-                Keep this page open — your mechanic details will appear here live once assigned.
+                Your mechanic details will appear here live once assigned.
               </span>
             </div>
           </div>
@@ -322,7 +521,10 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             <div>
               <span className="font-bold text-neutral-500 block">Vehicle</span>
               <span className="font-extrabold">
-                {booking.brand} {booking.model} ({booking.registrationNumber})
+                {booking.brand} {booking.model}
+                {booking.registrationNumber
+                  ? ` (${booking.registrationNumber})`
+                  : ''}
               </span>
             </div>
           </div>
@@ -331,9 +533,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             <Wrench className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
             <div>
               <span className="font-bold text-neutral-500 block">Service</span>
-              <span className="font-extrabold">
-                {booking.service} — {booking.packageName}
-              </span>
+              <span className="font-extrabold">{booking.packageName}</span>
             </div>
           </div>
 
@@ -366,19 +566,19 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         <div>
           <span className="text-xs font-extrabold text-black uppercase tracking-wider flex items-center gap-1.5 mb-1">
             <span className="w-2 h-2 rounded-full bg-[#DC2626] inline-block" />
-            <span>LIVE REAL-TIME TRACKING</span>
+            <span>LIVE TRACKING · INVOICE &amp; PAY PENDING</span>
           </span>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-black">
             My Bookings &amp; Track Service
           </h1>
           <p className="text-sm text-neutral-700 font-medium mt-1">
-            Track as a guest using your Booking ID + Mobile Number, or login to view all bookings live.
+            Track your mechanic live, download your GST invoice, or pay any pending balance online.
           </p>
         </div>
         <BrandLogo variant="compact" className="self-start sm:self-center" />
       </div>
 
-      {/* Customer Account Bar (Optional Login) */}
+      {/* Customer Account Bar */}
       {customerAccount ? (
         <div className="bg-red-50/90 rounded-2xl border-2 border-[#DC2626] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -409,7 +609,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-5 h-5 text-[#DC2626] shrink-0" />
             <p className="text-xs sm:text-sm font-semibold text-black">
-              Have an account? Login with Google or Email to automatically see all your bookings.
+              Sign in to view all your bookings &amp; pay pending amounts automatically.
             </p>
           </div>
           <button
@@ -422,12 +622,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         </div>
       )}
 
-      {/* Guest Booking Lookup Form */}
+      {/* Lookup by Booking ID + Mobile Number */}
       <div className="bg-white rounded-3xl border border-neutral-300 p-5 sm:p-7 space-y-4">
         <div className="flex items-center gap-2 border-b border-neutral-200 pb-3">
           <Search className="w-5 h-5 text-[#DC2626]" />
           <h2 className="text-base sm:text-lg font-extrabold text-black">
-            Track Any Booking (Guest Lookup)
+            Find Booking / Pay Pending Amount
           </h2>
         </div>
 
@@ -437,7 +637,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               htmlFor="trackBookingId"
               className="block text-xs font-extrabold text-black mb-1"
             >
-              Booking ID
+              Order / Booking ID
             </label>
             <input
               id="trackBookingId"
@@ -479,7 +679,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               ) : (
                 <Search className="w-4 h-4" />
               )}
-              <span>Track</span>
+              <span>Find</span>
             </button>
           </div>
         </form>
@@ -495,15 +695,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         )}
       </div>
 
-      {/* Live Tracked Guest Booking Result */}
+      {/* Live Tracked Booking Result */}
       {trackedBooking && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-sm font-extrabold text-black flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-[#DC2626]" />
-              <span>Tracked Booking Result (Live Updates Active)</span>
-            </h3>
-          </div>
+          <h3 className="text-sm font-extrabold text-black flex items-center gap-1.5 px-1">
+            <Clock className="w-4 h-4 text-[#DC2626]" />
+            <span>Tracked Booking (Live Updates Active)</span>
+          </h3>
           {renderBookingCard(trackedBooking)}
         </div>
       )}
@@ -544,6 +742,32 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               {myBookings.map((b) => renderBookingCard(b))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Printable Tax Invoice Modal */}
+      {invoiceBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:bg-white print:p-0"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tax Invoice"
+        >
+          <div className="relative w-full max-w-3xl my-auto max-h-[94vh] overflow-y-auto print:max-h-none print:overflow-visible">
+            <button
+              type="button"
+              onClick={() => setInvoiceBooking(null)}
+              aria-label="Close invoice"
+              className="print:hidden sticky top-2 float-right z-10 w-9 h-9 rounded-full bg-white border border-neutral-300 shadow-md flex items-center justify-center mr-2 cursor-pointer"
+            >
+              <X className="w-4 h-4 text-black" />
+            </button>
+            <TaxInvoiceView
+              booking={invoiceBooking}
+              compactModal
+              onClose={() => setInvoiceBooking(null)}
+            />
+          </div>
         </div>
       )}
 
