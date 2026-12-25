@@ -437,14 +437,32 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 locationMapUrl: mapUrl || undefined,
               });
 
-              const finalId = verifyRes.bookingRef || bookingRef;
+              const finalId =
+                verifyRes.bookingId || verifyRes.bookingRef || bookingRef;
+              const invoiceBase =
+                verifyRes.invoice?.baseAmount ??
+                verifyRes.baseAmount ??
+                serverBase;
+              const invoiceGstRate =
+                verifyRes.invoice?.gstRate ??
+                verifyRes.gstRate ??
+                serverGstRate;
+              const invoiceGstAmount =
+                verifyRes.invoice?.gstAmount ??
+                verifyRes.gstAmount ??
+                serverGstAmount;
+              const invoiceTotal =
+                verifyRes.invoice?.totalAmount ??
+                verifyRes.totalAmount ??
+                serverTotal;
+
               const newBooking: BookingRecord = {
                 ...buildBaseBookingFields(
                   finalId,
-                  serverBase,
-                  serverGstRate,
-                  serverGstAmount,
-                  serverTotal
+                  invoiceBase,
+                  invoiceGstRate,
+                  invoiceGstAmount,
+                  invoiceTotal
                 ),
                 paymentStatus: 'Paid',
                 paymentMethod: 'Online (Razorpay)',
@@ -453,11 +471,18 @@ export const BookingView: React.FC<BookingViewProps> = ({
                 paidAt: new Date().toISOString(),
               };
 
-              await onCreateBooking(newBooking);
-              syncSavedProfile();
+              // Immediately stop spinner & show confirmation slip + GST invoice on screen (no auto-redirect)
               setConfirmedBooking(newBooking);
               setStep('confirmed');
+              setIsProcessing(false);
+              setProcessingText('');
               window.scrollTo({ top: 0, behavior: 'smooth' });
+
+              // Persist booking & sync profile without delaying the slip display
+              Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
+                console.error('Booking persistence warning:', saveErr);
+              });
+              syncSavedProfile();
               resolve();
             } catch (err) {
               reject(err);
@@ -528,7 +553,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
         address: address.trim(),
         locationMapUrl: mapUrl || undefined,
       });
-      finalBookingRef = res.bookingRef || finalBookingRef;
+      finalBookingRef = res.bookingId || res.bookingRef || finalBookingRef;
       serverBase = res.baseAmount ?? serverBase;
       serverGstRate = res.gstRate ?? serverGstRate;
       serverGstAmount = res.gstAmount ?? serverGstAmount;
@@ -550,14 +575,18 @@ export const BookingView: React.FC<BookingViewProps> = ({
         paymentMethod: 'Pay After Service',
       };
 
-      await onCreateBooking(newBooking);
-      syncSavedProfile();
       setConfirmedBooking(newBooking);
       setStep('confirmed');
+      setIsProcessing(false);
+      setProcessingText('');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
+        console.error('Pay-later persistence warning:', saveErr);
+      });
+      syncSavedProfile();
     } catch {
       setPaymentError('Could not save your booking. Please try again.');
-    } finally {
       setIsProcessing(false);
       setProcessingText('');
     }

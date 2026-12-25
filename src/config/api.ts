@@ -901,7 +901,9 @@ export const api = {
     locationMapUrl?: string;
   }): Promise<{
     success: boolean;
+    bookingId?: string;
     bookingRef: string;
+    invoice?: Record<string, any>;
     paymentStatus: 'Pending';
     paymentMethod: 'Pay After Service';
     baseAmount: number;
@@ -914,9 +916,10 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.bookingRef) {
+    if (!res.ok || !(data?.bookingId || data?.bookingRef)) {
       throw new Error(data?.error || 'Could not create pay-later booking.');
     }
     return data;
@@ -945,14 +948,32 @@ export const api = {
   }): Promise<{
     success: boolean;
     verified: boolean;
+    bookingId?: string;
     bookingRef: string;
-    smsSent: boolean;
+    paymentId?: string;
+    invoice?: {
+      bookingId: string;
+      paymentId: string;
+      paymentStatus: string;
+      baseAmount: number;
+      gstRate: number;
+      cgstAmount: number;
+      sgstAmount: number;
+      gstAmount: number;
+      totalAmount: number;
+    };
+    baseAmount?: number;
+    gstRate?: number;
+    gstAmount?: number;
+    totalAmount?: number;
+    smsSent?: boolean;
     smsQueued?: boolean;
   }> {
     const res = await fetch(`${API_BASE_URL}/api/service/verify-and-notify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.verified) {

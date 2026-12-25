@@ -93,14 +93,19 @@ function getRazorpayClient() {
   return new Razorpay({ key_id: keyId, key_secret: keySecret });
 }
 
+const DEFAULT_TRACCAR_SMS_URL = 'https://www.traccar.org/sms/';
+
 function getMailTransporter() {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
   if (!user || !pass) {
     return null;
   }
+  const smtpPort = Number(process.env.SMTP_PORT) || 465;
   return nodemailer.createTransport({
-    service: 'gmail',
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    port: smtpPort,
+    secure: smtpPort === 465,
     auth: { user, pass },
     connectionTimeout: 8000,
     greetingTimeout: 8000,
@@ -109,11 +114,9 @@ function getMailTransporter() {
   });
 }
 
-// Non-blocking background notifier for Customer Email, Admin Email, and Traccar SMS
-function sendNotificationsInBackground({
-  bookingRef,
+function buildInvoiceObject({
+  bookingId,
   paymentId,
-  paymentStatusLabel,
   isPaid,
   customerName,
   customerEmail,
@@ -125,128 +128,248 @@ function sendNotificationsInBackground({
   slotDate,
   slotTime,
   address,
-  locationMapUrl,
 }) {
-  setImmediate(async () => {
-    const transporter = getMailTransporter();
-    const adminEmail = process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL;
-    const fromAddress = process.env.SMTP_USER
-      ? `"SCA SERVICE" <${process.env.SMTP_USER}>`
-      : null;
+  return {
+    bookingId,
+    paymentId: paymentId || '',
+    paymentStatus: isPaid ? 'PAID' : 'PENDING - PAY AFTER SERVICE',
+    paymentMethod: isPaid ? 'Online (Razorpay)' : 'Pay After Service',
+    issuedAt: new Date().toISOString(),
+    customerName,
+    customerEmail,
+    customerPhone,
+    bikeModel,
+    registrationNumber,
+    serviceName,
+    slotDate,
+    slotTime,
+    address,
+    baseAmount: gst.baseAmount,
+    gstRate: gst.gstRate,
+    cgstAmount: gst.cgstAmount,
+    sgstAmount: gst.sgstAmount,
+    gstAmount: gst.gstAmount,
+    totalAmount: gst.totalAmount,
+  };
+}
 
-    // 1. Customer Email (isolated try/catch)
-    if (transporter && fromAddress && isValidEmail(customerEmail)) {
-      try {
-        await transporter.sendMail({
-          from: fromAddress,
-          to: customerEmail,
-          subject: `${isPaid ? 'PAID Invoice' : 'Booking Confirmed (Pay Later)'}: ${bookingRef} — SCA SERVICE`,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #DC2626; border-radius: 12px; overflow: hidden;">
-              <div style="background: #DC2626; color: #FFFFFF; padding: 20px; text-align: center;">
-                <h2 style="margin: 0;">SAHAJ CAPITAL AUTOMOBILE</h2>
-                <p style="margin: 6px 0 0; font-size: 13px;">Chipiyana Buzurg, Ghaziabad · Tax Invoice &amp; Booking Confirmation</p>
-              </div>
-              <div style="padding: 24px; color: #111827; font-size: 14px; line-height: 1.6;">
-                <p>Namaste <strong>${escapeHtml(customerName)}</strong>,</p>
-                <p>Your doorstep service booking is confirmed. Status: <strong>${escapeHtml(paymentStatusLabel)}</strong></p>
-                <table style="width: 100%; border-collapse: collapse; margin: 16px 0; background: #F9FAFB;">
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Order / Booking ID:</td><td style="padding: 8px 12px;">${escapeHtml(bookingRef)}</td></tr>
-                  ${paymentId ? `<tr><td style="padding: 8px 12px; font-weight: bold;">Payment ID:</td><td style="padding: 8px 12px;">${escapeHtml(paymentId)}</td></tr>` : ''}
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Payment Status:</td><td style="padding: 8px 12px;">${escapeHtml(paymentStatusLabel)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Service:</td><td style="padding: 8px 12px;">${escapeHtml(serviceName)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Base Price:</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.baseAmount)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">CGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.cgstAmount)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">SGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.sgstAmount)}</td></tr>
-                  <tr style="background: #FEF2F2;"><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">Grand Total (Incl. 18% GST):</td><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">&#8377;${fmtInr(gst.totalAmount)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Vehicle:</td><td style="padding: 8px 12px;">${escapeHtml(bikeModel)}${registrationNumber ? ` (${escapeHtml(registrationNumber)})` : ''}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 8px 12px;">${escapeHtml(slotDate)} at ${escapeHtml(slotTime)}</td></tr>
-                  <tr><td style="padding: 8px 12px; font-weight: bold;">Address:</td><td style="padding: 8px 12px;">${escapeHtml(address)}</td></tr>
-                </table>
-                <p>Track your booking &amp; pay pending amount online at <a href="https://service-booking.sahajcapitalautomobile.com" style="color: #DC2626; font-weight: bold;">service-booking.sahajcapitalautomobile.com</a>.</p>
-                <p>WhatsApp Support: <strong>+91 9548984717</strong></p>
-              </div>
-            </div>
-          `,
-        });
-        console.log('Customer email sent:', bookingRef, customerEmail);
-      } catch (emailErr) {
-        console.error('Customer email failed (background):', emailErr?.message || emailErr);
-      }
+// 1. Independent Customer Email sender (isolated try/catch + short timeouts)
+async function sendCustomerEmail(payload) {
+  const {
+    bookingRef,
+    paymentId,
+    paymentStatusLabel,
+    isPaid,
+    customerName,
+    customerEmail,
+    bikeModel,
+    registrationNumber,
+    serviceName,
+    gst,
+    slotDate,
+    slotTime,
+    address,
+  } = payload;
+
+  if (!isValidEmail(customerEmail)) {
+    console.log(`[Email/Customer] Skipped [${bookingRef}]: no valid customer email.`);
+    return;
+  }
+
+  let transporter = null;
+  try {
+    transporter = getMailTransporter();
+  } catch (err) {
+    console.error(`[Email/Customer] Transporter init error [${bookingRef}]:`, err?.code || '', err?.message || err);
+    return;
+  }
+
+  if (!transporter || !process.env.SMTP_USER) {
+    console.warn(`[Email/Customer] Skipped [${bookingRef}]: SMTP_USER/SMTP_PASS not configured.`);
+    return;
+  }
+
+  try {
+    const info = await transporter.sendMail({
+      from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
+      to: customerEmail,
+      subject: `${isPaid ? 'PAID Invoice' : 'Booking Confirmed (Pay Later)'}: ${bookingRef} — SCA SERVICE`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #DC2626; border-radius: 12px; overflow: hidden;">
+          <div style="background: #DC2626; color: #FFFFFF; padding: 20px; text-align: center;">
+            <h2 style="margin: 0;">SAHAJ CAPITAL AUTOMOBILE</h2>
+            <p style="margin: 6px 0 0; font-size: 13px;">Chipiyana Buzurg, Ghaziabad · Tax Invoice &amp; Booking Confirmation</p>
+          </div>
+          <div style="padding: 24px; color: #111827; font-size: 14px; line-height: 1.6;">
+            <p>Namaste <strong>${escapeHtml(customerName)}</strong>,</p>
+            <p>Your doorstep service booking is confirmed. Status: <strong>${escapeHtml(paymentStatusLabel)}</strong></p>
+            <table style="width: 100%; border-collapse: collapse; margin: 16px 0; background: #F9FAFB;">
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Order / Booking ID:</td><td style="padding: 8px 12px;">${escapeHtml(bookingRef)}</td></tr>
+              ${paymentId ? `<tr><td style="padding: 8px 12px; font-weight: bold;">Payment ID:</td><td style="padding: 8px 12px;">${escapeHtml(paymentId)}</td></tr>` : ''}
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Payment Status:</td><td style="padding: 8px 12px;">${escapeHtml(paymentStatusLabel)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Service:</td><td style="padding: 8px 12px;">${escapeHtml(serviceName)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Base Price:</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.baseAmount)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">CGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.cgstAmount)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">SGST (9%):</td><td style="padding: 8px 12px;">&#8377;${fmtInr(gst.sgstAmount)}</td></tr>
+              <tr style="background: #FEF2F2;"><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">Grand Total (Incl. 18% GST):</td><td style="padding: 8px 12px; font-weight: bold; color: #DC2626;">&#8377;${fmtInr(gst.totalAmount)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Vehicle:</td><td style="padding: 8px 12px;">${escapeHtml(bikeModel)}${registrationNumber ? ` (${escapeHtml(registrationNumber)})` : ''}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 8px 12px;">${escapeHtml(slotDate)} at ${escapeHtml(slotTime)}</td></tr>
+              <tr><td style="padding: 8px 12px; font-weight: bold;">Address:</td><td style="padding: 8px 12px;">${escapeHtml(address)}</td></tr>
+            </table>
+            <p>Track your booking &amp; pay pending amount online at <a href="https://service-booking.sahajcapitalautomobile.com" style="color: #DC2626; font-weight: bold;">service-booking.sahajcapitalautomobile.com</a>.</p>
+            <p>WhatsApp Support: <strong>+91 9548984717</strong></p>
+          </div>
+        </div>
+      `,
+    });
+    console.log(`[Email/Customer] SUCCESS [${bookingRef}] -> ${customerEmail} (messageId: ${info?.messageId || 'n/a'})`);
+  } catch (err) {
+    console.error(`[Email/Customer] FAILED [${bookingRef}] -> ${customerEmail}:`, err?.code || '', err?.message || err);
+  }
+}
+
+// 2. Independent Admin Alert Email sender (isolated try/catch + short timeouts)
+async function sendAdminEmail(payload) {
+  const {
+    bookingRef,
+    paymentId,
+    paymentStatusLabel,
+    isPaid,
+    customerName,
+    customerEmail,
+    customerPhone,
+    bikeModel,
+    registrationNumber,
+    serviceName,
+    gst,
+    slotDate,
+    slotTime,
+    address,
+    locationMapUrl,
+  } = payload;
+
+  const adminEmail = process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL;
+  if (!isValidEmail(adminEmail)) {
+    console.warn(`[Email/Admin] Skipped [${bookingRef}]: invalid admin email.`);
+    return;
+  }
+
+  let transporter = null;
+  try {
+    transporter = getMailTransporter();
+  } catch (err) {
+    console.error(`[Email/Admin] Transporter init error [${bookingRef}]:`, err?.code || '', err?.message || err);
+    return;
+  }
+
+  if (!transporter || !process.env.SMTP_USER) {
+    console.warn(`[Email/Admin] Skipped [${bookingRef}]: SMTP_USER/SMTP_PASS not configured.`);
+    return;
+  }
+
+  try {
+    const info = await transporter.sendMail({
+      from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
+      to: adminEmail,
+      subject: `${isPaid ? 'NEW PAID BOOKING' : 'NEW PAY-LATER BOOKING'}: ${bookingRef} (${customerName})`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #111827; border-radius: 12px; overflow: hidden;">
+          <div style="background: #111827; color: #FFFFFF; padding: 16px 20px;">
+            <h2 style="margin: 0;">${escapeHtml(isPaid ? 'Paid Service Booking Alert' : 'Pay-After-Service Booking Alert')}</h2>
+          </div>
+          <div style="padding: 20px; color: #111827; font-size: 14px; line-height: 1.6;">
+            <table style="width: 100%; border-collapse: collapse;">
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Booking ID:</td><td style="padding: 6px 10px;">${escapeHtml(bookingRef)}</td></tr>
+              ${paymentId ? `<tr><td style="padding: 6px 10px; font-weight: bold;">Payment ID:</td><td style="padding: 6px 10px;">${escapeHtml(paymentId)}</td></tr>` : ''}
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Payment Status:</td><td style="padding: 6px 10px;">${escapeHtml(paymentStatusLabel)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Customer:</td><td style="padding: 6px 10px;">${escapeHtml(customerName)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Phone:</td><td style="padding: 6px 10px;">${escapeHtml(customerPhone)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Email:</td><td style="padding: 6px 10px;">${escapeHtml(customerEmail)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Vehicle:</td><td style="padding: 6px 10px;">${escapeHtml(bikeModel)}${registrationNumber ? ` (${escapeHtml(registrationNumber)})` : ''}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Service:</td><td style="padding: 6px 10px;">${escapeHtml(serviceName)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Invoice Total:</td><td style="padding: 6px 10px;">&#8377;${fmtInr(gst.baseAmount)} + 18% GST (&#8377;${fmtInr(gst.gstAmount)}) = <strong>&#8377;${fmtInr(gst.totalAmount)}</strong></td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 6px 10px;">${escapeHtml(slotDate)} · ${escapeHtml(slotTime)}</td></tr>
+              <tr><td style="padding: 6px 10px; font-weight: bold;">Address:</td><td style="padding: 6px 10px;">${escapeHtml(address)}</td></tr>
+              ${locationMapUrl ? `<tr><td style="padding: 6px 10px; font-weight: bold;">Live Map:</td><td style="padding: 6px 10px;"><a href="${escapeHtml(locationMapUrl)}">Open in Google Maps</a></td></tr>` : ''}
+            </table>
+          </div>
+        </div>
+      `,
+    });
+    console.log(`[Email/Admin] SUCCESS [${bookingRef}] -> ${adminEmail} (messageId: ${info?.messageId || 'n/a'})`);
+  } catch (err) {
+    console.error(`[Email/Admin] FAILED [${bookingRef}] -> ${adminEmail}:`, err?.code || '', err?.message || err);
+  }
+}
+
+// 3. Independent Traccar SMS sender (10s timeout + exact HTTP status & response log)
+async function sendTraccarSms(payload) {
+  const { bookingRef, isPaid, customerPhone, bikeModel, serviceName, gst, slotDate, slotTime } = payload;
+  const traccarUrl = process.env.TRACCAR_SMS_URL || DEFAULT_TRACCAR_SMS_URL;
+  const traccarToken = process.env.TRACCAR_SMS_TOKEN;
+  const formattedPhone = formatIndianPhone(customerPhone);
+
+  if (!traccarToken) {
+    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: TRACCAR_SMS_TOKEN is not set.`);
+    return;
+  }
+  if (!formattedPhone) {
+    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: invalid phone number.`);
+    return;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(traccarUrl);
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error(`Unsupported protocol: ${parsedUrl.protocol}`);
     }
+  } catch (err) {
+    console.error(`[Traccar SMS] Invalid TRACCAR_SMS_URL [${bookingRef}]:`, err?.message || err);
+    return;
+  }
 
-    // 2. Admin Email (isolated try/catch)
-    if (transporter && fromAddress && isValidEmail(adminEmail)) {
-      try {
-        await transporter.sendMail({
-          from: fromAddress,
-          to: adminEmail,
-          subject: `${isPaid ? 'NEW PAID BOOKING' : 'NEW PAY-LATER BOOKING'}: ${bookingRef} (${customerName})`,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #111827; border-radius: 12px; overflow: hidden;">
-              <div style="background: #111827; color: #FFFFFF; padding: 16px 20px;">
-                <h2 style="margin: 0;">${escapeHtml(isPaid ? 'Paid Service Booking Alert' : 'Pay-After-Service Booking Alert')}</h2>
-              </div>
-              <div style="padding: 20px; color: #111827; font-size: 14px; line-height: 1.6;">
-                <table style="width: 100%; border-collapse: collapse;">
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Booking ID:</td><td style="padding: 6px 10px;">${escapeHtml(bookingRef)}</td></tr>
-                  ${paymentId ? `<tr><td style="padding: 6px 10px; font-weight: bold;">Payment ID:</td><td style="padding: 6px 10px;">${escapeHtml(paymentId)}</td></tr>` : ''}
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Payment Status:</td><td style="padding: 6px 10px;">${escapeHtml(paymentStatusLabel)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Customer:</td><td style="padding: 6px 10px;">${escapeHtml(customerName)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Phone:</td><td style="padding: 6px 10px;">${escapeHtml(customerPhone)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Email:</td><td style="padding: 6px 10px;">${escapeHtml(customerEmail)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Vehicle:</td><td style="padding: 6px 10px;">${escapeHtml(bikeModel)}${registrationNumber ? ` (${escapeHtml(registrationNumber)})` : ''}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Service:</td><td style="padding: 6px 10px;">${escapeHtml(serviceName)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Invoice Total:</td><td style="padding: 6px 10px;">&#8377;${fmtInr(gst.baseAmount)} + 18% GST (&#8377;${fmtInr(gst.gstAmount)}) = <strong>&#8377;${fmtInr(gst.totalAmount)}</strong></td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Date &amp; Slot:</td><td style="padding: 6px 10px;">${escapeHtml(slotDate)} · ${escapeHtml(slotTime)}</td></tr>
-                  <tr><td style="padding: 6px 10px; font-weight: bold;">Address:</td><td style="padding: 6px 10px;">${escapeHtml(address)}</td></tr>
-                  ${locationMapUrl ? `<tr><td style="padding: 6px 10px; font-weight: bold;">Live Map:</td><td style="padding: 6px 10px;"><a href="${escapeHtml(locationMapUrl)}">Open in Google Maps</a></td></tr>` : ''}
-                </table>
-              </div>
-            </div>
-          `,
-        });
-        console.log('Admin email sent:', bookingRef, adminEmail);
-      } catch (adminErr) {
-        console.error('Admin email failed (background):', adminErr?.message || adminErr);
-      }
-    }
+  const smsMessage = isPaid
+    ? `SCA SERVICE: PAID! ID: ${bookingRef}. Total: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`
+    : `SCA SERVICE: Booking Confirmed (Pay After Service)! ID: ${bookingRef}. Total Due: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`;
 
-    // 3. Traccar SMS Gateway (isolated try/catch + exact HTTP status/response log)
-    const traccarUrl = process.env.TRACCAR_SMS_URL;
-    const traccarToken = process.env.TRACCAR_SMS_TOKEN;
-    const formattedPhone = formatIndianPhone(customerPhone);
+  try {
+    const smsRes = await fetch(parsedUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: traccarToken,
+      },
+      body: JSON.stringify({
+        to: formattedPhone,
+        message: smsMessage,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const respText = await smsRes.text().catch(() => '');
+    console.log(
+      `[Traccar SMS] [${bookingRef}] HTTP ${smsRes.status} (${smsRes.ok ? 'OK' : 'ERROR'}) -> ${formattedPhone} | body: ${respText.slice(0, 400)}`
+    );
+  } catch (err) {
+    console.error(
+      `[Traccar SMS] FAILED [${bookingRef}] -> ${formattedPhone}:`,
+      err?.name || '',
+      err?.code || '',
+      err?.message || err
+    );
+  }
+}
 
-    if (traccarUrl && traccarToken && formattedPhone) {
-      try {
-        const parsedUrl = new URL(traccarUrl);
-        if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
-          const smsMessage = isPaid
-            ? `SCA SERVICE: PAID! ID: ${bookingRef}. Total: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`
-            : `SCA SERVICE: Booking Confirmed (Pay After Service)! ID: ${bookingRef}. Total Due: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`;
-
-          const smsRes = await fetch(parsedUrl.toString(), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: traccarToken,
-            },
-            body: JSON.stringify({
-              to: formattedPhone,
-              message: smsMessage,
-            }),
-            signal: AbortSignal.timeout(10000),
-          });
-          const respText = await smsRes.text().catch(() => '');
-          console.log(
-            `Traccar SMS response [${bookingRef}] HTTP ${smsRes.status}:`,
-            respText.slice(0, 300)
-          );
-        }
-      } catch (smsErr) {
-        console.error('Traccar SMS failed (background):', smsErr?.message || smsErr);
-      }
-    }
+// Launch all 3 notifications completely independently (fire-and-forget in parallel)
+function queueNotificationsInBackground(payload) {
+  setImmediate(() => {
+    void sendCustomerEmail(payload);
+  });
+  setImmediate(() => {
+    void sendAdminEmail(payload);
+  });
+  setImmediate(() => {
+    void sendTraccarSms(payload);
   });
 }
 
@@ -358,29 +481,56 @@ app.post('/api/service/book-pay-later', (req, res) => {
 
     const gst = computeGst(rawBase);
     const bookingRef = `SRV-${Date.now()}`;
+    const safeName = sanitizeText(customerName || 'Customer', 120);
+    const safeEmail = sanitizeText(customerEmail, 160);
+    const safePhone = sanitizeText(customerPhone, 20);
+    const safeBike = sanitizeText(bikeModel || 'Two-Wheeler', 120);
+    const safeReg = sanitizeText(registrationNumber || '', 40);
+    const safeService = sanitizeText(serviceName || 'Doorstep Bike Service', 160);
+    const safeDate = sanitizeText(slotDate || '', 40);
+    const safeTime = sanitizeText(slotTime || '', 60);
+    const safeAddress = sanitizeText(address || '', 350);
 
-    // Fire-and-forget notifications in background
-    sendNotificationsInBackground({
+    const invoice = buildInvoiceObject({
+      bookingId: bookingRef,
+      paymentId: '',
+      isPaid: false,
+      customerName: safeName,
+      customerEmail: safeEmail,
+      customerPhone: safePhone,
+      bikeModel: safeBike,
+      registrationNumber: safeReg,
+      serviceName: safeService,
+      gst,
+      slotDate: safeDate,
+      slotTime: safeTime,
+      address: safeAddress,
+    });
+
+    // Fire-and-forget independent notifications in background — respond immediately!
+    queueNotificationsInBackground({
       bookingRef,
       paymentId: '',
       paymentStatusLabel: 'PENDING - PAY AFTER SERVICE',
       isPaid: false,
-      customerName: sanitizeText(customerName || 'Customer', 120),
-      customerEmail: sanitizeText(customerEmail, 160),
-      customerPhone: sanitizeText(customerPhone, 20),
-      bikeModel: sanitizeText(bikeModel || 'Two-Wheeler', 120),
-      registrationNumber: sanitizeText(registrationNumber || '', 40),
-      serviceName: sanitizeText(serviceName || 'Doorstep Bike Service', 160),
+      customerName: safeName,
+      customerEmail: safeEmail,
+      customerPhone: safePhone,
+      bikeModel: safeBike,
+      registrationNumber: safeReg,
+      serviceName: safeService,
       gst,
-      slotDate: sanitizeText(slotDate || '', 40),
-      slotTime: sanitizeText(slotTime || '', 60),
-      address: sanitizeText(address || '', 350),
+      slotDate: safeDate,
+      slotTime: safeTime,
+      address: safeAddress,
       locationMapUrl: sanitizeText(locationMapUrl || '', 300),
     });
 
-    return res.json({
+    return res.status(200).json({
       success: true,
+      bookingId: bookingRef,
       bookingRef,
+      invoice,
       paymentStatus: 'Pending',
       paymentMethod: 'Pay After Service',
       baseAmount: gst.baseAmount,
@@ -461,36 +611,63 @@ app.post('/api/service/verify-and-notify', (req, res) => {
     const safePaymentId = sanitizeText(razorpay_payment_id, 100);
     const rawBasePrice = Number(baseAmount ?? packagePrice);
     const gst = computeGst(Number.isFinite(rawBasePrice) ? rawBasePrice : 0);
+    const safeName = sanitizeText(customerName || 'Customer', 120);
+    const safeEmail = sanitizeText(customerEmail, 160);
+    const safePhone = sanitizeText(customerPhone, 20);
+    const safeBike = sanitizeText(bikeModel || 'Two-Wheeler', 120);
+    const safeReg = sanitizeText(registrationNumber || '', 40);
+    const safeService = sanitizeText(serviceName || 'Doorstep Bike Service', 160);
+    const safeDate = sanitizeText(slotDate || '', 40);
+    const safeTime = sanitizeText(slotTime || '', 60);
+    const safeAddress = sanitizeText(address || '', 350);
 
-    // Fire-and-forget notifications in background — respond immediately!
-    sendNotificationsInBackground({
+    const invoice = buildInvoiceObject({
+      bookingId: safeBookingRef,
+      paymentId: safePaymentId,
+      isPaid: true,
+      customerName: safeName,
+      customerEmail: safeEmail,
+      customerPhone: safePhone,
+      bikeModel: safeBike,
+      registrationNumber: safeReg,
+      serviceName: safeService,
+      gst,
+      slotDate: safeDate,
+      slotTime: safeTime,
+      address: safeAddress,
+    });
+
+    // Fire-and-forget independent notifications in background — respond HTTP 200 immediately!
+    queueNotificationsInBackground({
       bookingRef: safeBookingRef,
       paymentId: safePaymentId,
       paymentStatusLabel: 'PAID (Online via Razorpay)',
       isPaid: true,
-      customerName: sanitizeText(customerName || 'Customer', 120),
-      customerEmail: sanitizeText(customerEmail, 160),
-      customerPhone: sanitizeText(customerPhone, 20),
-      bikeModel: sanitizeText(bikeModel || 'Two-Wheeler', 120),
-      registrationNumber: sanitizeText(registrationNumber || '', 40),
-      serviceName: sanitizeText(serviceName || 'Doorstep Bike Service', 160),
+      customerName: safeName,
+      customerEmail: safeEmail,
+      customerPhone: safePhone,
+      bikeModel: safeBike,
+      registrationNumber: safeReg,
+      serviceName: safeService,
       gst,
-      slotDate: sanitizeText(slotDate || '', 40),
-      slotTime: sanitizeText(slotTime || '', 60),
-      address: sanitizeText(address || '', 350),
+      slotDate: safeDate,
+      slotTime: safeTime,
+      address: safeAddress,
       locationMapUrl: sanitizeText(locationMapUrl || '', 300),
     });
 
-    return res.json({
+    return res.status(200).json({
       success: true,
       verified: true,
+      bookingId: safeBookingRef,
       bookingRef: safeBookingRef,
       paymentId: safePaymentId,
+      invoice,
       baseAmount: gst.baseAmount,
       gstRate: gst.gstRate,
       gstAmount: gst.gstAmount,
       totalAmount: gst.totalAmount,
-      smsSent: true,
+      smsSent: false,
       smsQueued: true,
     });
   } catch (err) {
