@@ -1,10 +1,6 @@
 import React from 'react';
 import {
   CalendarPlus,
-  ShieldCheck,
-  CheckCircle2,
-  PhoneCall,
-  Clock,
   ChevronRight,
   Wrench,
   Droplets,
@@ -16,13 +12,11 @@ import {
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
-  VISUAL_ASSETS,
   ServiceItem,
   ServicePackage,
   HOME_SERVICES,
 } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
-import { ResilientImage } from './ResilientImage';
 import { CallIcon } from './CallIcon';
 import { HappyCustomerGearIcon } from './HappyCustomerGearIcon';
 import { CustomerRatingThumbIcon } from './CustomerRatingThumbIcon';
@@ -66,75 +60,56 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* =========================================================================
           HERO BANNER SECTION
       ========================================================================= */}
-      <section
-        aria-labelledby="hero-heading"
-        className="relative bg-gradient-to-br from-red-50/80 via-white to-red-100/50 rounded-3xl border-2 border-[#DC2626] overflow-hidden shadow-xs"
-      >
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-          {/* Left Hero Text Content */}
-          <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 space-y-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-100 text-[#DC2626] border border-[#DC2626] text-xs font-extrabold uppercase tracking-wider">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#DC2626]" />
-                <span>Ghaziabad &amp; Noida Trusted</span>
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-black border border-neutral-300 text-xs font-bold">
-                <Clock className="w-3 h-3 text-[#DC2626]" />
-                <span>Doorstep in 60 Mins</span>
-              </span>
-            </div>
+      <section aria-labelledby="hero-heading" className="space-y-3 sm:space-y-4">
+        <h1 id="hero-heading" className="sr-only">
+          SAHAJ CAPITAL AUTOMOBILE - Doorstep Bike Service in Ghaziabad &amp; Noida
+        </h1>
 
-            <h1
-              id="hero-heading"
-              className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-black leading-tight tracking-tight"
-            >
-              Your Bike Deserves
-              <span className="block text-[#DC2626]">Expert Care</span>
-            </h1>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('book')}
+          aria-label="Book Doorstep Bike Service"
+          className="block w-full overflow-hidden rounded-3xl border-2 border-[#DC2626] bg-neutral-950 shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:ring-offset-2"
+        >
+          <img
+            src={`${import.meta.env.BASE_URL}hero-banner.webp`}
+            alt="SAHAJ CAPITAL AUTOMOBILE - Doorstep Bike Service"
+            width={1600}
+            height={900}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
+            className="w-full h-auto max-h-[520px] md:max-h-[600px] object-cover object-center block"
+          />
+        </button>
 
-            <p className="text-sm sm:text-base text-black font-semibold leading-relaxed">
-              Book Trusted Bike Servicing &amp; Repairs Right at Your Doorstep.
-            </p>
+        {/* Quick Action Buttons Below Banner (No Overlay on Image) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('book')}
+            className="min-h-[48px] px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white border border-red-800 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+          >
+            <CalendarPlus className="w-5 h-5 text-white" />
+            <span>Book a Service</span>
+          </button>
 
-            {/* Primary & Secondary CTAs */}
-            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('book')}
-                className="min-h-[48px] px-6 py-3.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-black border border-red-800 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-xs whitespace-nowrap"
-              >
-                <CalendarPlus className="w-5 h-5" />
-                <span>Book a Service</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('packages')}
+            className="min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-neutral-400 hover:border-[#DC2626] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Wrench className="w-4 h-4 text-[#DC2626]" />
+            <span>View Packages</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => onNavigateTab('packages')}
-                className="min-h-[48px] px-6 py-3.5 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-neutral-400 hover:border-[#DC2626] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Wrench className="w-4 h-4 text-[#DC2626]" />
-                <span>View Packages</span>
-              </button>
-
-              <a
-                href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
-                className="min-h-[48px] px-6 py-3.5 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-black font-extrabold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-all whitespace-nowrap"
-              >
-                <CallIcon className="w-4 h-4" />
-                <span>Call Now</span>
-              </a>
-            </div>
-          </div>
-
-          {/* Right Hero Image */}
-          <div className="lg:col-span-5 relative min-h-[260px] sm:min-h-[340px] lg:min-h-full border-t lg:border-t-0 lg:border-l border-red-200">
-            <ResilientImage
-              src={VISUAL_ASSETS.heroBanner}
-              alt="SAHAJ CAPITAL AUTOMOBILE professional mechanic servicing motorcycle"
-              className="w-full h-full object-cover object-center"
-              eager
-            />
-          </div>
+          <a
+            href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
+            className="min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-black font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <CallIcon className="w-4 h-4" />
+            <span>Call Now</span>
+          </a>
         </div>
       </section>
 
