@@ -175,21 +175,29 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-black">
-                  Corporate Office
+                  {BUSINESS_CONFIG.address.heading}
                 </h2>
-                <address className="not-italic text-xs sm:text-sm text-black font-medium mt-2 space-y-1 leading-relaxed">
-                  <p className="font-extrabold text-black">
-                    {BUSINESS_CONFIG.name}
-                  </p>
-                  <p>6-Floor, 605, TOWER C ,Gardenia Square</p>
-                  <p>{BUSINESS_CONFIG.address.line2}</p>
-                  <p>
-                    {BUSINESS_CONFIG.address.city} –{' '}
-                    <span className="tabular-nums font-bold">
-                      {BUSINESS_CONFIG.address.pincode}
-                    </span>
-                  </p>
-                </address>
+                <div className="mt-3">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#DC2626]">
+                    {BUSINESS_CONFIG.gstBillingAddress.label}
+                  </h3>
+                  <address className="not-italic text-xs sm:text-sm text-black font-medium mt-1 space-y-0.5 leading-relaxed">
+                    <p className="font-extrabold text-black">
+                      {BUSINESS_CONFIG.gstBillingAddress.name}
+                    </p>
+                    <p>{BUSINESS_CONFIG.gstBillingAddress.line1}</p>
+                    <p>{BUSINESS_CONFIG.gstBillingAddress.line2}</p>
+                    <p>{BUSINESS_CONFIG.gstBillingAddress.line3}</p>
+                  </address>
+                </div>
+                <div className="mt-4 pt-4 border-t border-neutral-200">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-neutral-700">
+                    {BUSINESS_CONFIG.address.label}
+                  </h3>
+                  <address className="not-italic text-xs sm:text-sm text-black font-medium mt-1 leading-relaxed">
+                    <p>{BUSINESS_CONFIG.address.full}</p>
+                  </address>
+                </div>
                 <div className="mt-4">
                   <a
                     href={BUSINESS_CONFIG.googleMapsUrl}
@@ -264,7 +272,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
 
           <div className="relative flex-1 min-h-[280px] bg-neutral-100">
             <iframe
-              title="SAHAJ CAPITAL AUTOMOBILE Corporate Office Location Map"
+              title="SAHAJ CAPITAL AUTOMOBILE Business Contact Address Location Map"
               src="https://www.openstreetmap.org/export/embed.html?bbox=77.4250%2C28.6180%2C77.4480%2C28.6360&amp;layer=mapnik"
               className="w-full h-full min-h-[280px] border-0"
               loading="lazy"

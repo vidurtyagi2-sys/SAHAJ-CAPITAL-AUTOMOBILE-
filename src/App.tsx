@@ -1187,7 +1187,7 @@ export default function App() {
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           {/* Top 3-Column Structured Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-6 lg:gap-8 pb-8 border-b border-neutral-200">
-            {/* Section 1: Brand Identity & Corporate Office Address (5 cols) */}
+            {/* Section 1: Brand Identity & Addresses (5 cols) */}
             <div className="lg:col-span-5 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
               <div className="flex items-start gap-3.5">
                 <BrandLogo variant="compact" showTagline={false} />
@@ -1201,11 +1201,32 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-neutral-200/80 text-xs text-black">
-                <p className="font-semibold flex items-start gap-2 leading-relaxed">
-                  <MapPin className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-                  <span>{BUSINESS_CONFIG.address.full}</span>
+              <div className="space-y-2.5 pt-2 border-t border-neutral-200/80 text-xs text-black">
+                <p className="font-extrabold text-xs uppercase tracking-wider text-black flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#DC2626] shrink-0" />
+                  <span>{BUSINESS_CONFIG.address.heading}</span>
                 </p>
+                <div className="pl-6 space-y-0.5 leading-relaxed">
+                  <p className="font-extrabold text-[11px] uppercase tracking-wider text-[#DC2626]">
+                    {BUSINESS_CONFIG.gstBillingAddress.label}
+                  </p>
+                  <p className="font-bold text-black">
+                    {BUSINESS_CONFIG.gstBillingAddress.name}
+                  </p>
+                  <p className="font-medium text-neutral-800">
+                    {BUSINESS_CONFIG.gstBillingAddress.line1}{' '}
+                    {BUSINESS_CONFIG.gstBillingAddress.line2}{' '}
+                    {BUSINESS_CONFIG.gstBillingAddress.line3}
+                  </p>
+                </div>
+                <div className="pl-6 pt-1.5 border-t border-neutral-200/70 space-y-0.5 leading-relaxed">
+                  <p className="font-extrabold text-[11px] uppercase tracking-wider text-neutral-700">
+                    {BUSINESS_CONFIG.address.label}
+                  </p>
+                  <p className="font-semibold text-neutral-800">
+                    {BUSINESS_CONFIG.address.full}
+                  </p>
+                </div>
                 <p className="font-bold text-black pl-6">
                   {BUSINESS_CONFIG.workingHours.days} · Doorstep:{' '}
                   {BUSINESS_CONFIG.workingHours.doorstepTimings}

@@ -452,6 +452,9 @@ function getMailTransporter() {
   });
 }
 
+const REGISTERED_GST_BILLING_ADDRESS =
+  '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh – 201009, India';
+
 function buildInvoiceObject({
   bookingId,
   paymentId,
@@ -470,6 +473,8 @@ function buildInvoiceObject({
   return {
     bookingId,
     paymentId: paymentId || '',
+    sellerName: 'SAHAJ CAPITAL AUTOMOBILE',
+    sellerBillingAddress: REGISTERED_GST_BILLING_ADDRESS,
     paymentStatus: isPaid ? 'PAID' : 'PENDING - PAY AFTER SERVICE',
     paymentMethod: isPaid ? 'Online (Razorpay)' : 'Pay After Service',
     issuedAt: new Date().toISOString(),
@@ -536,7 +541,8 @@ async function sendCustomerEmail(payload) {
         <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #DC2626; border-radius: 12px; overflow: hidden;">
           <div style="background: #DC2626; color: #FFFFFF; padding: 20px; text-align: center;">
             <h2 style="margin: 0;">SAHAJ CAPITAL AUTOMOBILE</h2>
-            <p style="margin: 6px 0 0; font-size: 13px;">Chipiyana Buzurg, Ghaziabad · Tax Invoice &amp; Booking Confirmation</p>
+            <p style="margin: 6px 0 0; font-size: 12px;">Tax Invoice &amp; Booking Confirmation</p>
+            <p style="margin: 4px 0 0; font-size: 11px; opacity: 0.95;">Registered GST Billing Address: ${escapeHtml(REGISTERED_GST_BILLING_ADDRESS)}</p>
           </div>
           <div style="padding: 24px; color: #111827; font-size: 14px; line-height: 1.6;">
             <p>Namaste <strong>${escapeHtml(customerName)}</strong>,</p>
@@ -556,6 +562,8 @@ async function sendCustomerEmail(payload) {
             </table>
             <p>Track your booking &amp; pay pending amount online at <a href="https://service-booking.sahajcapitalautomobile.com" style="color: #DC2626; font-weight: bold;">service-booking.sahajcapitalautomobile.com</a>.</p>
             <p>WhatsApp Support: <strong>+91 9548984717</strong></p>
+            <hr style="border: 0; border-top: 1px solid #E5E7EB; margin: 16px 0;" />
+            <p style="margin: 0; font-size: 11px; color: #6B7280;"><strong>Registered GST Billing Address:</strong><br/>SAHAJ CAPITAL AUTOMOBILE<br/>82, Gali No. 3, Khasra No. 529,<br/>Ram Shyam Enclave, Chipiyana Buzurg,<br/>Ghaziabad, Uttar Pradesh – 201009, India</p>
           </div>
         </div>
       `,

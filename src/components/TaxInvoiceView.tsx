@@ -120,12 +120,19 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">
-                SAHAJ CAPITAL AUTOMOBILE
+                {BUSINESS_CONFIG.gstBillingAddress.name}
               </h1>
-              <p className="text-xs font-semibold text-neutral-300 mt-0.5">
-                Chipiyana Buzurg, Ghaziabad, Uttar Pradesh
+              <p className="text-[11px] font-bold uppercase tracking-wider text-red-400 mt-1">
+                {BUSINESS_CONFIG.gstBillingAddress.label}
               </p>
-              <p className="text-[11px] font-medium text-neutral-400">
+              <p className="text-xs font-semibold text-neutral-200 leading-snug">
+                {BUSINESS_CONFIG.gstBillingAddress.line1}{' '}
+                {BUSINESS_CONFIG.gstBillingAddress.line2}
+              </p>
+              <p className="text-xs font-semibold text-neutral-200 leading-snug">
+                {BUSINESS_CONFIG.gstBillingAddress.line3}
+              </p>
+              <p className="text-[11px] font-medium text-neutral-400 mt-0.5">
                 Phone: {BUSINESS_CONFIG.phoneDisplay} · {BUSINESS_CONFIG.email}
               </p>
             </div>
@@ -335,12 +342,19 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
           )}
 
           {/* Footer Disclaimer */}
-          <div className="pt-3 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-medium text-neutral-500">
-            <span>
-              Computer-generated tax invoice for doorstep automobile servicing.
-            </span>
-            <span className="font-bold text-neutral-700">
-              Authorized Signatory — SAHAJ CAPITAL AUTOMOBILE
+          <div className="pt-3 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-[11px] font-medium text-neutral-600">
+            <div className="space-y-0.5">
+              <p>
+                Computer-generated tax invoice for doorstep automobile servicing.
+              </p>
+              <p className="text-[10px] text-neutral-500">
+                {BUSINESS_CONFIG.gstBillingAddress.label}:{' '}
+                {BUSINESS_CONFIG.gstBillingAddress.name},{' '}
+                {BUSINESS_CONFIG.gstBillingAddress.full}
+              </p>
+            </div>
+            <span className="font-bold text-neutral-800 shrink-0">
+              Authorized Signatory — {BUSINESS_CONFIG.gstBillingAddress.name}
             </span>
           </div>
 

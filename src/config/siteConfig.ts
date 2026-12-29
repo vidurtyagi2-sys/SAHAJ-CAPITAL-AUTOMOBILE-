@@ -45,11 +45,21 @@ export const BUSINESS_CONFIG = {
   email: 'sahajcapitalautomobile@zohomail.in',
   supportEmail: 'sahajcapitalautomobile@zohomail.in',
   address: {
-    line1: 'Corporate Office: 6-Floor, 605, TOWER C, Gardenia Square',
+    heading: 'Business Contact Address',
+    label: 'Office Address',
+    line1: '6-Floor, 605, TOWER C, Gardenia Square',
     line2: 'Crossings Republik, Ghaziabad',
     city: 'Uttar Pradesh',
     pincode: '201016',
-    full: 'Corporate Office: 6-Floor, 605, TOWER C ,Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
+    full: '6-Floor, 605, TOWER C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh – 201016',
+  },
+  gstBillingAddress: {
+    label: 'Registered GST Billing Address',
+    name: 'SAHAJ CAPITAL AUTOMOBILE',
+    line1: '82, Gali No. 3, Khasra No. 529,',
+    line2: 'Ram Shyam Enclave, Chipiyana Buzurg,',
+    line3: 'Ghaziabad, Uttar Pradesh – 201009, India',
+    full: '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh – 201009, India',
   },
   workingHours: {
     days: 'Monday – Sunday (All 7 Days Open)',
