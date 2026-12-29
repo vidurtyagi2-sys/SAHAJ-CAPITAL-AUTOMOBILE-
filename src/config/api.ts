@@ -909,13 +909,27 @@ export const api = {
     return true;
   },
 
+  async deleteNotification(id: string): Promise<boolean> {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || /[.#$[\]/]/.test(cleanId)) {
+      throw new Error('Invalid alert ID.');
+    }
+
+    if (rtdb) {
+      await remove(ref(rtdb, `notifications/${cleanId}`));
+    }
+
+    const notifs = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
+    setLocalItem(
+      PUSH_NOTIFICATIONS_KEY,
+      notifs.filter((n) => n.id !== cleanId)
+    );
+    return true;
+  },
+
   async clearAllNotifications(): Promise<boolean> {
-    try {
-      if (rtdb) {
-        await remove(ref(rtdb, 'notifications'));
-      }
-    } catch (err) {
-      console.warn('Firebase RTDB clearAllNotifications error:', err);
+    if (rtdb) {
+      await remove(ref(rtdb, 'notifications'));
     }
 
     setLocalItem(PUSH_NOTIFICATIONS_KEY, []);

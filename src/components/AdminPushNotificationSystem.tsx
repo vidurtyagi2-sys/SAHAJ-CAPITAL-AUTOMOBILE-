@@ -15,6 +15,9 @@ import {
   ShieldCheck,
   ChevronRight,
   ExternalLink,
+  Trash2,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   BookingPushAlert,
@@ -81,7 +84,8 @@ interface AdminPushNotificationSystemProps {
   notifications: BookingPushAlert[];
   onMarkAsRead: (id: string) => void;
   onMarkAllAsRead: () => void;
-  onClearAll: () => void;
+  onDeleteAlert: (id: string) => Promise<void>;
+  onClearAll: () => Promise<void>;
   mechanics: MechanicRecord[];
   onAssignMechanic: (bookingId: string, mechanicId: string) => void;
   onNavigateToBookingTab: () => void;
@@ -97,6 +101,7 @@ export const AdminPushNotificationSystem: React.FC<
   notifications,
   onMarkAsRead,
   onMarkAllAsRead,
+  onDeleteAlert,
   onClearAll,
   mechanics,
   onAssignMechanic,
@@ -114,8 +119,57 @@ export const AdminPushNotificationSystem: React.FC<
   const [assignedSuccessMap, setAssignedSuccessMap] = useState<
     Record<string, string>
   >({});
+  const [deletingAlertId, setDeletingAlertId] = useState<string | null>(null);
+  const [isClearingAll, setIsClearingAll] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [alertFeedback, setAlertFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  useEffect(() => {
+    if (!alertFeedback) return;
+    const timer = setTimeout(() => setAlertFeedback(null), 3500);
+    return () => clearTimeout(timer);
+  }, [alertFeedback]);
+
+  const handleDeleteSingleAlert = async (alertId: string) => {
+    if (deletingAlertId || isClearingAll) return;
+    setDeletingAlertId(alertId);
+    setAlertFeedback(null);
+    try {
+      await onDeleteAlert(alertId);
+      setAlertFeedback({ type: 'success', message: 'Alert deleted' });
+    } catch {
+      setAlertFeedback({
+        type: 'error',
+        message: 'Failed to delete alert from database. Please try again.',
+      });
+    } finally {
+      setDeletingAlertId(null);
+    }
+  };
+
+  const handleConfirmClearAll = async () => {
+    if (isClearingAll) return;
+    setIsClearingAll(true);
+    setAlertFeedback(null);
+    try {
+      await onClearAll();
+      setShowClearConfirm(false);
+      setAlertFeedback({ type: 'success', message: 'All alerts cleared' });
+    } catch {
+      setShowClearConfirm(false);
+      setAlertFeedback({
+        type: 'error',
+        message: 'Failed to clear alerts from database. Please try again.',
+      });
+    } finally {
+      setIsClearingAll(false);
+    }
+  };
 
   // Auto request browser push permission once if supported
   useEffect(() => {
@@ -321,39 +375,142 @@ export const AdminPushNotificationSystem: React.FC<
         >
           <div className="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col border-l-2 border-[#DC2626] animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
-            <div className="p-5 border-b border-neutral-200 bg-gradient-to-r from-red-50 via-white to-red-50 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shadow-xs">
+            <div className="p-4 sm:p-5 border-b border-neutral-200 bg-gradient-to-r from-red-50 via-white to-red-50 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shadow-xs shrink-0">
                   <BellRing className="w-5 h-5 text-white" />
                 </div>
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-black leading-tight flex items-center gap-1.5">
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-lg font-extrabold text-black leading-tight flex flex-wrap items-center gap-1.5">
                     <span>Live Booking Push Alerts</span>
                     {unreadCount > 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-[#DC2626] text-white text-[11px] font-extrabold">
                         {unreadCount} New
                       </span>
                     )}
+                    {notifications.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-300 text-neutral-700 text-[10px] font-bold">
+                        {notifications.length} Total
+                      </span>
+                    )}
                   </h2>
-                  <p className="text-xs font-semibold text-neutral-600">
+                  <p className="text-[11px] sm:text-xs font-semibold text-neutral-600 truncate">
                     Real-time customer service notifications
                   </p>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsDrawerOpen(false)}
-                aria-label="Close drawer"
-                className="w-9 h-9 rounded-xl border border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {notifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowClearConfirm(true)}
+                    disabled={isClearingAll || deletingAlertId !== null}
+                    className="h-9 px-2.5 sm:px-3 rounded-xl border border-red-200 bg-white hover:bg-red-50 hover:border-[#DC2626] disabled:opacity-50 disabled:cursor-not-allowed text-[#DC2626] text-xs font-extrabold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    aria-label="Clear all booking alerts"
+                  >
+                    {isClearingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isClearingAll ? 'Clearing...' : 'Clear All'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowClearConfirm(false);
+                    setIsDrawerOpen(false);
+                  }}
+                  aria-label="Close drawer"
+                  className="w-9 h-9 rounded-xl border border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
+            {/* Inline Clear All Confirmation Prompt */}
+            {showClearConfirm && notifications.length > 0 && (
+              <div
+                role="alertdialog"
+                aria-label="Confirm clear all alerts"
+                className="mx-4 mt-3 p-3.5 rounded-2xl bg-red-50 border-2 border-[#DC2626] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs sm:text-sm font-extrabold text-black">
+                    Delete all booking alerts?
+                  </p>
+                  <p className="text-[11px] font-medium text-neutral-700">
+                    This only removes notification alerts. Customer bookings stay safe.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowClearConfirm(false)}
+                    disabled={isClearingAll}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-neutral-300 hover:bg-neutral-100 text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmClearAll()}
+                    disabled={isClearingAll}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {isClearingAll ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Deleting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Yes, Clear All</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Status Toast / Feedback Banner */}
+            {alertFeedback && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-2 shrink-0 ${
+                  alertFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-red-50 border-[#DC2626] text-[#DC2626]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {alertFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{alertFeedback.message}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAlertFeedback(null)}
+                  aria-label="Dismiss status message"
+                  className="p-0.5 hover:opacity-75 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Quick Actions Bar */}
-            <div className="px-5 py-3 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-              <div className="flex items-center gap-2">
+            <div className="px-4 sm:px-5 py-3 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   <span>Real Customer Bookings Only</span>
@@ -398,15 +555,6 @@ export const AdminPushNotificationSystem: React.FC<
                     className="font-bold text-[#DC2626] hover:underline cursor-pointer"
                   >
                     Mark All Read
-                  </button>
-                )}
-                {notifications.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onClearAll}
-                    className="text-neutral-500 hover:text-black cursor-pointer font-semibold"
-                  >
-                    Clear All
                   </button>
                 )}
               </div>
@@ -508,6 +656,20 @@ export const AdminPushNotificationSystem: React.FC<
                         >
                           <WhatsAppIcon className="w-3.5 h-3.5" />
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSingleAlert(alert.id)}
+                          disabled={deletingAlertId === alert.id || isClearingAll}
+                          aria-label={`Delete alert for ${alert.bookingId}`}
+                          title="Delete this alert (booking stays safe)"
+                          className="w-8 h-8 rounded-lg bg-white border border-neutral-300 hover:border-[#DC2626] hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed text-neutral-600 hover:text-[#DC2626] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          {deletingAlertId === alert.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DC2626]" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
                     </div>
 

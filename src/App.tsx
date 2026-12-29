@@ -575,11 +575,45 @@ export default function App() {
     api.markAllNotificationsAsRead();
   };
 
-  const handleClearAllNotifications = () => {
+  const handleDeleteNotification = async (id: string): Promise<void> => {
+    const previous = pushNotifications;
+    const remaining = previous.filter((n) => n.id !== id);
+    setPushNotifications(remaining);
+    if (latestActiveAlert?.id === id) {
+      setLatestActiveAlert(null);
+    }
+    if (!remaining.some((n) => !n.isRead)) {
+      setIsPushingActive(false);
+    }
+
+    try {
+      await api.deleteNotification(id);
+    } catch (err) {
+      setPushNotifications(previous);
+      if (previous.some((n) => !n.isRead)) {
+        setIsPushingActive(true);
+      }
+      throw err;
+    }
+  };
+
+  const handleClearAllNotifications = async (): Promise<void> => {
+    const previous = pushNotifications;
+    const previousToast = latestActiveAlert;
     setPushNotifications([]);
     setIsPushingActive(false);
     setLatestActiveAlert(null);
-    api.clearAllNotifications();
+
+    try {
+      await api.clearAllNotifications();
+    } catch (err) {
+      setPushNotifications(previous);
+      setLatestActiveAlert(previousToast);
+      if (previous.some((n) => !n.isRead)) {
+        setIsPushingActive(true);
+      }
+      throw err;
+    }
   };
 
   const handleNavigateTab = (tab: ActiveTab) => {
@@ -1136,6 +1170,7 @@ export default function App() {
               notifications={pushNotifications}
               onMarkNotificationAsRead={handleMarkNotificationAsRead}
               onMarkAllNotificationsAsRead={handleMarkAllNotificationsAsRead}
+              onDeleteNotification={handleDeleteNotification}
               onClearAllNotifications={handleClearAllNotifications}
               isPushingActive={isPushingActive}
               latestActiveAlert={latestActiveAlert}

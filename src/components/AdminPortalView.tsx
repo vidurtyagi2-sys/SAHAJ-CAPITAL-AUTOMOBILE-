@@ -91,7 +91,8 @@ interface AdminPortalViewProps {
   notifications: BookingPushAlert[];
   onMarkNotificationAsRead: (id: string) => void;
   onMarkAllNotificationsAsRead: () => void;
-  onClearAllNotifications: () => void;
+  onDeleteNotification: (id: string) => Promise<void>;
+  onClearAllNotifications: () => Promise<void>;
   isPushingActive: boolean;
   latestActiveAlert: BookingPushAlert | null;
   onDismissToast: () => void;
@@ -127,6 +128,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   notifications,
   onMarkNotificationAsRead,
   onMarkAllNotificationsAsRead,
+  onDeleteNotification,
   onClearAllNotifications,
   isPushingActive,
   latestActiveAlert,
@@ -2409,6 +2411,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         notifications={notifications}
         onMarkAsRead={onMarkNotificationAsRead}
         onMarkAllAsRead={onMarkAllNotificationsAsRead}
+        onDeleteAlert={onDeleteNotification}
         onClearAll={onClearAllNotifications}
         mechanics={mechanics}
         onAssignMechanic={onAssignMechanic}
