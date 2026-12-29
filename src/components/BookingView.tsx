@@ -89,6 +89,15 @@ export const BookingView: React.FC<BookingViewProps> = ({
   const [showManualLocation, setShowManualLocation] = useState(false);
   const autoGpsAttemptedRef = useRef(false);
   const isSubmittingRef = useRef(false);
+  const checkoutKeyRef = useRef<string>('');
+
+  const getOrCreateCheckoutKey = () => {
+    if (!checkoutKeyRef.current) {
+      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+      checkoutKeyRef.current = `SRV-${Date.now()}-${rand}`;
+    }
+    return checkoutKeyRef.current;
+  };
 
   // Step 3: Ultra-Simple Customer & Vehicle Details Form
   const [customerName, setCustomerName] = useState(customerAccount?.name || '');
@@ -111,6 +120,7 @@ export const BookingView: React.FC<BookingViewProps> = ({
 
   // Step 4 & 5: Payment / Confirmation (auto-recovers recent invoice if mobile Chrome reloaded)
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingMethod, setProcessingMethod] = useState<'pay-now' | 'pay-later' | null>(null);
   const [processingText, setProcessingText] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [confirmedBooking, setConfirmedBooking] =
@@ -118,6 +128,24 @@ export const BookingView: React.FC<BookingViewProps> = ({
       const recovered = getLastConfirmedBooking(30 * 60 * 1000);
       return recovered?.booking || null;
     });
+
+  // Reset checkout idempotency key when core booking selections change (so new orders get fresh IDs)
+  useEffect(() => {
+    if (!isProcessing && step !== 'confirmed') {
+      checkoutKeyRef.current = '';
+    }
+  }, [packageId, vehicleModel, date, time, phoneNumber]);
+
+  // Pre-warm Render backend right after customer logs in & pre-load Razorpay SDK on Invoice Summary
+  useEffect(() => {
+    if (customerAccount && step !== 'confirmed') {
+      api.wakeBackend();
+    }
+    if (step === 'invoice-preview') {
+      api.wakeBackend();
+      loadRazorpayScript().catch(() => {});
+    }
+  }, [customerAccount, step]);
 
   // Sync customer account details automatically
   useEffect(() => {
@@ -383,14 +411,22 @@ export const BookingView: React.FC<BookingViewProps> = ({
     api.saveCustomerProfile(updated).catch(() => {});
   };
 
-  // Option 1: Pay Now via Razorpay (GST-inclusive total, crash-proof & instant Order ID confirmation)
+  // Option 1: Pay Now via Razorpay (GST-inclusive total, idempotent & instant Order ID confirmation)
   const handlePayNowRazorpay = async () => {
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || isProcessing) return;
     isSubmittingRef.current = true;
     setPaymentError('');
     setIsProcessing(true);
+    setProcessingMethod('pay-now');
     setProcessingText('Opening secure Razorpay checkout...');
 
+    const wakeHintTimer = setTimeout(() => {
+      setProcessingText((prev) =>
+        prev.includes('Opening') ? 'Confirming payment server, please wait...' : prev
+      );
+    }, 3200);
+
+    const checkoutKey = getOrCreateCheckoutKey();
     const cleanPhone = phoneNumber
       .replace(/[\s\-()]/g, '')
       .replace(/^(\+91|91|0)/, '');
@@ -404,27 +440,33 @@ export const BookingView: React.FC<BookingViewProps> = ({
       );
 
     try {
-      const sdkLoaded = await loadRazorpayScript();
+      const [sdkLoaded, order] = await Promise.all([
+        loadRazorpayScript(),
+        api.createServiceOrder({
+          baseAmount: gstBreakdown.baseAmount,
+          amount: gstBreakdown.totalAmount,
+          packageId: selectedPackageObj.id,
+          existingBookingRef: checkoutKey,
+          idempotencyKey: checkoutKey,
+          currency: 'INR',
+          customerName: customerName.trim(),
+          customerEmail: cleanEmail,
+          customerPhone: cleanPhone,
+          bikeModel: vehicleModel.trim(),
+          serviceName: serviceNameLabel,
+          slotDate: date,
+          slotTime: time,
+        }),
+      ]);
+      clearTimeout(wakeHintTimer);
+
       if (!sdkLoaded || !window.Razorpay) {
         throw new Error(
           'Could not load Razorpay Checkout. Please check your internet connection.'
         );
       }
 
-      const order = await api.createServiceOrder({
-        baseAmount: gstBreakdown.baseAmount,
-        amount: gstBreakdown.totalAmount,
-        currency: 'INR',
-        customerName: customerName.trim(),
-        customerEmail: cleanEmail,
-        customerPhone: cleanPhone,
-        bikeModel: vehicleModel.trim(),
-        serviceName: serviceNameLabel,
-        slotDate: date,
-        slotTime: time,
-      });
-
-      const bookingRef = order.receipt || `SRV-${Date.now()}`;
+      const bookingRef = order.receipt || checkoutKey;
       const serverBase = order.baseAmount ?? gstBreakdown.baseAmount;
       const serverGstRate = order.gstRate ?? gstBreakdown.gstRate;
       const serverGstAmount = order.gstAmount ?? gstBreakdown.gstAmount;
@@ -488,10 +530,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
             saveLastConfirmedBooking(paidBooking, false);
             clearPendingPaymentDraft();
 
-            // 3. IMMEDIATELY stop spinner & show Payment Success + Order ID + Tax Invoice on screen!
+            // 3. IMMEDIATELY stop spinner, clear checkout key, & show Payment Success + Order ID + Tax Invoice on screen!
+            checkoutKeyRef.current = '';
             setConfirmedBooking(paidBooking);
             setStep('confirmed');
             setIsProcessing(false);
+            setProcessingMethod(null);
             setProcessingText('');
             setPaymentError('');
             isSubmittingRef.current = false;
@@ -600,25 +644,29 @@ export const BookingView: React.FC<BookingViewProps> = ({
         rzp.open();
       });
     } catch (err: any) {
+      clearTimeout(wakeHintTimer);
       setPaymentError(
         err?.message?.includes('Failed to fetch')
           ? 'Payment server is unreachable right now. Please try again or choose Pay After Service.'
           : err?.message || 'Unable to process payment.'
       );
     } finally {
+      clearTimeout(wakeHintTimer);
       setIsProcessing(false);
+      setProcessingMethod(null);
       setProcessingText('');
       isSubmittingRef.current = false;
     }
   };
 
-  // Option 2: Book Now & Pay After Service (Pay Later)
+  // Option 2: Book Now & Pay After Service (Instant Firebase atomic save, non-blocking background Email/SMS)
   const handleBookPayLater = async () => {
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || isProcessing) return;
     isSubmittingRef.current = true;
     setPaymentError('');
     setIsProcessing(true);
-    setProcessingText('Generating your Order ID...');
+    setProcessingMethod('pay-later');
+    setProcessingText('Confirming your booking...');
 
     const cleanPhone = phoneNumber
       .replace(/[\s\-()]/g, '')
@@ -632,40 +680,17 @@ export const BookingView: React.FC<BookingViewProps> = ({
         capturedLocation?.longitude ?? capturedLocation?.lng
       );
 
-    let finalBookingRef = `SRV-${Date.now()}`;
-    let serverBase = gstBreakdown.baseAmount;
-    let serverGstRate = gstBreakdown.gstRate;
-    let serverGstAmount = gstBreakdown.gstAmount;
-    let serverTotal = gstBreakdown.totalAmount;
-
-    try {
-      const res = await api.createPayLaterBooking({
-        baseAmount: gstBreakdown.baseAmount,
-        packagePrice: gstBreakdown.baseAmount,
-        customerName: customerName.trim(),
-        customerEmail: cleanEmail,
-        customerPhone: cleanPhone,
-        bikeModel: vehicleModel.trim(),
-        registrationNumber: registrationNumber.trim().toUpperCase(),
-        serviceName: serviceNameLabel,
-        slotDate: date,
-        slotTime: time,
-        address: address.trim(),
-        locationMapUrl: mapUrl || undefined,
-      });
-      finalBookingRef = res.bookingId || res.bookingRef || finalBookingRef;
-      serverBase = res.baseAmount ?? serverBase;
-      serverGstRate = res.gstRate ?? serverGstRate;
-      serverGstAmount = res.gstAmount ?? serverGstAmount;
-      serverTotal = res.totalAmount ?? serverTotal;
-    } catch (err) {
-      console.warn('Pay-later backend notify fallback (still saving booking):', err);
-    }
+    // Single stable idempotency key per checkout attempt prevents duplicate bookings on double-click / retry
+    const bookingRef = getOrCreateCheckoutKey();
+    const serverBase = gstBreakdown.baseAmount;
+    const serverGstRate = gstBreakdown.gstRate;
+    const serverGstAmount = gstBreakdown.gstAmount;
+    const serverTotal = gstBreakdown.totalAmount;
 
     try {
       const newBooking: BookingRecord = {
         ...buildBaseBookingFields(
-          finalBookingRef,
+          bookingRef,
           serverBase,
           serverGstRate,
           serverGstAmount,
@@ -675,11 +700,19 @@ export const BookingView: React.FC<BookingViewProps> = ({
         paymentMethod: 'Pay After Service',
       };
 
+      // 1. Save atomically to Firestore + RTDB first (~1s, zero wait on Render cold-start / SMTP / SMS!)
+      await Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
+        console.warn('Pay-later immediate Firebase save warning:', saveErr);
+      });
+
+      // 2. IMMEDIATELY display Confirmation Slip + Order ID (stays until customer manually leaves)
+      checkoutKeyRef.current = '';
       saveLastConfirmedBooking(newBooking, true);
       clearPendingPaymentDraft();
       setConfirmedBooking(newBooking);
       setStep('confirmed');
       setIsProcessing(false);
+      setProcessingMethod(null);
       setProcessingText('');
       window.requestAnimationFrame(() => {
         try {
@@ -689,13 +722,37 @@ export const BookingView: React.FC<BookingViewProps> = ({
         }
       });
 
-      Promise.resolve(onCreateBooking(newBooking)).catch((saveErr) => {
-        console.error('Pay-later persistence warning:', saveErr);
-      });
       syncSavedProfile();
+
+      // 3. Fire Email/SMS/backend notification asynchronously in background (idempotent by bookingRef!)
+      void api
+        .createPayLaterBooking({
+          bookingRef,
+          idempotencyKey: bookingRef,
+          packageId: selectedPackageObj.id,
+          baseAmount: serverBase,
+          packagePrice: serverBase,
+          customerName: newBooking.customerName,
+          customerEmail: cleanEmail,
+          customerPhone: cleanPhone,
+          bikeModel: vehicleModel.trim(),
+          registrationNumber: registrationNumber.trim().toUpperCase(),
+          serviceName: serviceNameLabel,
+          slotDate: date,
+          slotTime: time,
+          address: newBooking.address,
+          locationMapUrl: mapUrl || undefined,
+        })
+        .catch((notifyErr) => {
+          console.warn(
+            'Background pay-later notification warning (booking already saved in Firebase):',
+            notifyErr
+          );
+        });
     } catch {
       setPaymentError('Could not save your booking. Please try again.');
       setIsProcessing(false);
+      setProcessingMethod(null);
       setProcessingText('');
     } finally {
       isSubmittingRef.current = false;
@@ -1311,12 +1368,12 @@ export const BookingView: React.FC<BookingViewProps> = ({
               type="button"
               disabled={isProcessing}
               onClick={handlePayNowRazorpay}
-              className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-70"
+              className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              {isProcessing ? (
+              {processingMethod === 'pay-now' && isProcessing ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>{processingText || 'Processing...'}</span>
+                  <span>{processingText || 'Opening Razorpay...'}</span>
                 </>
               ) : (
                 <>
@@ -1332,10 +1389,19 @@ export const BookingView: React.FC<BookingViewProps> = ({
               type="button"
               disabled={isProcessing}
               onClick={handleBookPayLater}
-              className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-black hover:bg-neutral-800 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-70"
+              className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-black hover:bg-neutral-800 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              <Wallet className="w-5 h-5" />
-              <span>Book Now &amp; Pay After Service</span>
+              {processingMethod === 'pay-later' && isProcessing ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>{processingText || 'Confirming your booking...'}</span>
+                </>
+              ) : (
+                <>
+                  <Wallet className="w-5 h-5" />
+                  <span>Book Now &amp; Pay After Service</span>
+                </>
+              )}
             </button>
 
             <p className="text-center text-xs font-semibold text-neutral-600">

@@ -28,6 +28,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
   where,
 } from 'firebase/firestore';
@@ -43,6 +44,7 @@ const STAFF_KEY = 'sca_service_staff_accounts_v1';
 const SOCIAL_KEY = 'sahaj_capital_social_links_v1';
 const CUSTOMERS_KEY = 'sca_registered_customers_v1';
 const INVOICE_SETTINGS_KEY = 'sca_invoice_settings_v1';
+let lastBackendWakeMs = 0;
 
 export interface InvoiceSettings {
   signatoryStampUrl?: string;
@@ -493,19 +495,25 @@ export const api = {
     return getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
   },
 
-  // Create real service booking directly in Firebase RTDB + Firestore under `bookings/{bookingId}`
+  // Create real service booking atomically in Firestore + RTDB under `bookings/{bookingId}` (zero duplicate bookings)
   async createBooking(
     booking: Partial<BookingRecord>
-  ): Promise<{ success: boolean; booking: BookingRecord; notification: BookingPushAlert }> {
-    const randomRef = Math.floor(10000 + Math.random() * 90000);
-    const bookingId = booking.bookingId || `SRV-${Date.now()}`;
-    const createdDate = new Date().toLocaleString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+  ): Promise<{
+    success: boolean;
+    booking: BookingRecord;
+    notification: BookingPushAlert;
+    duplicate?: boolean;
+  }> {
+    const bookingId = (booking.bookingId || `SRV-${Date.now()}`).trim();
+    const createdDate =
+      booking.createdDate ||
+      new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 
     const newBooking: BookingRecord = {
       bookingId,
@@ -541,7 +549,8 @@ export const api = {
       assignedMechanic: booking.assignedMechanic,
     };
 
-    const alertId = `alert-${Date.now()}-${randomRef}`;
+    // Deterministic notification ID prevents duplicate push alerts on retry/double-click
+    const alertId = `alert-${bookingId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     const alert: BookingPushAlert = {
       id: alertId,
       bookingId: newBooking.bookingId,
@@ -563,37 +572,126 @@ export const api = {
 
     const cleanBooking = cleanForFirebase(newBooking);
     const cleanAlert = cleanForFirebase(alert);
+    let resolvedBooking: BookingRecord = newBooking;
+    let duplicateDetected = false;
 
-    // 1. Write to Firebase RTDB + Firestore in parallel (fast, non-blocking fallback)
-    await Promise.allSettled([
-      rtdb ? set(ref(rtdb, `bookings/${bookingId}`), cleanBooking) : Promise.resolve(),
-      rtdb ? set(ref(rtdb, `notifications/${alertId}`), cleanAlert) : Promise.resolve(),
-      db && newBooking.bookingId
-        ? setDoc(
-            doc(db, 'bookings', newBooking.bookingId),
-            {
-              ...cleanBooking,
-              firestoreSyncedAt: new Date().toISOString(),
-            },
-            { merge: true }
+    // 1. Atomic Firestore transaction check + parallel RTDB write (fast timeout so customer never hangs)
+    const firestoreTxTask =
+      db && bookingId
+        ? withTimeout(
+            runTransaction(db, async (tx) => {
+              const bookingRef = doc(db, 'bookings', bookingId);
+              const existingSnap = await tx.get(bookingRef);
+              if (existingSnap.exists()) {
+                const existingData = existingSnap.data() as BookingRecord;
+                // Only merge if upgrading an existing Pending booking to Paid on the same Order ID
+                if (
+                  existingData.paymentStatus !== 'Paid' &&
+                  cleanBooking.paymentStatus === 'Paid'
+                ) {
+                  const upgraded = cleanForFirebase({
+                    ...existingData,
+                    paymentStatus: 'Paid',
+                    paymentMethod: cleanBooking.paymentMethod || 'Online (Razorpay)',
+                    paymentId: cleanBooking.paymentId || existingData.paymentId,
+                    orderId: cleanBooking.orderId || existingData.orderId,
+                    paidAt: cleanBooking.paidAt || new Date().toISOString(),
+                    firestoreSyncedAt: new Date().toISOString(),
+                  });
+                  tx.set(bookingRef, upgraded, { merge: true });
+                  return { booking: upgraded as BookingRecord, duplicate: true };
+                }
+                return { booking: existingData, duplicate: true };
+              }
+              tx.set(bookingRef, {
+                ...cleanBooking,
+                firestoreSyncedAt: new Date().toISOString(),
+              });
+              return { booking: newBooking, duplicate: false };
+            }),
+            5500,
+            'Firestore transaction timeout'
           )
-        : Promise.resolve(),
-    ]);
+        : Promise.resolve({ booking: newBooking, duplicate: false });
+
+    const rtdbTask = rtdb
+      ? withTimeout(
+          (async () => {
+            const snap = await get(ref(rtdb, `bookings/${bookingId}`)).catch(() => null);
+            if (snap?.exists()) {
+              const existing = snap.val() as BookingRecord;
+              if (
+                existing.paymentStatus !== 'Paid' &&
+                cleanBooking.paymentStatus === 'Paid'
+              ) {
+                await update(
+                  ref(rtdb, `bookings/${bookingId}`),
+                  cleanForFirebase({
+                    paymentStatus: 'Paid',
+                    paymentMethod: cleanBooking.paymentMethod || 'Online (Razorpay)',
+                    paymentId: cleanBooking.paymentId || existing.paymentId,
+                    orderId: cleanBooking.orderId || existing.orderId,
+                    paidAt: cleanBooking.paidAt || new Date().toISOString(),
+                  })
+                );
+              }
+              return { duplicate: true, booking: existing };
+            }
+            await Promise.all([
+              set(ref(rtdb, `bookings/${bookingId}`), cleanBooking),
+              set(ref(rtdb, `notifications/${alertId}`), cleanAlert),
+            ]);
+            return { duplicate: false, booking: newBooking };
+          })(),
+          5500,
+          'RTDB createBooking timeout'
+        )
+      : Promise.resolve({ duplicate: false, booking: newBooking });
+
+    const [fsRes, rtdbRes] = await Promise.allSettled([firestoreTxTask, rtdbTask]);
+
+    if (fsRes.status === 'fulfilled') {
+      resolvedBooking = { ...newBooking, ...fsRes.value.booking };
+      if (fsRes.value.duplicate) duplicateDetected = true;
+    } else if (rtdbRes.status === 'fulfilled') {
+      resolvedBooking = { ...newBooking, ...rtdbRes.value.booking };
+      if (rtdbRes.value.duplicate) duplicateDetected = true;
+    }
+
+    if (fsRes.status === 'rejected') {
+      console.warn('Firestore createBooking transaction warning:', fsRes.reason);
+    }
+    if (rtdbRes.status === 'rejected') {
+      console.warn('RTDB createBooking warning:', rtdbRes.reason);
+    }
 
     // 2. Keep localStorage cache lightweight (max 30 recent items so phone RAM/storage never bloats)
     const currentBookings = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);
     setLocalItem(
       STORAGE_KEY,
-      [newBooking, ...currentBookings.filter((b) => b.bookingId !== bookingId)].slice(0, 30)
+      [
+        resolvedBooking,
+        ...currentBookings.filter((b) => b.bookingId !== resolvedBooking.bookingId),
+      ].slice(0, 30)
     );
 
     const currentAlerts = getLocalItem<BookingPushAlert[]>(PUSH_NOTIFICATIONS_KEY, []);
     setLocalItem(
       PUSH_NOTIFICATIONS_KEY,
-      [alert, ...currentAlerts.filter((n) => n.id !== alertId)].slice(0, 30)
+      [
+        alert,
+        ...currentAlerts.filter(
+          (n) => n.id !== alertId && n.bookingId !== resolvedBooking.bookingId
+        ),
+      ].slice(0, 30)
     );
 
-    return { success: true, booking: newBooking, notification: alert };
+    return {
+      success: true,
+      booking: resolvedBooking,
+      notification: alert,
+      duplicate: duplicateDetected,
+    };
   },
 
   // Update booking status in Firebase Realtime Database
@@ -1175,11 +1273,23 @@ export const api = {
     );
   },
 
+  // Lightweight throttled wake-up ping so Render cold starts finish before customer clicks Pay Now
+  wakeBackend(): void {
+    const now = Date.now();
+    if (now - lastBackendWakeMs < 30000) return;
+    lastBackendWakeMs = now;
+    fetchWithTimeout(`${API_BASE_URL}/api/health`, { method: 'GET' }, 10000).catch(
+      () => {}
+    );
+  },
+
   // Standalone Render Backend API calls (uses VITE_API_BASE_URL)
   async createServiceOrder(payload: {
     baseAmount: number;
     amount?: number;
+    packageId?: string;
     existingBookingRef?: string;
+    idempotencyKey?: string;
     currency?: string;
     customerName: string;
     customerEmail: string;
@@ -1198,6 +1308,7 @@ export const api = {
     gstRate: number;
     gstAmount: number;
     totalAmount: number;
+    reused?: boolean;
   }> {
     const res = await fetchWithTimeout(
       `${API_BASE_URL}/api/service/create-order`,
@@ -1206,7 +1317,7 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      30000
+      22000
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.orderId || !data?.keyId) {
@@ -1216,6 +1327,9 @@ export const api = {
   },
 
   async createPayLaterBooking(payload: {
+    bookingRef?: string;
+    idempotencyKey?: string;
+    packageId?: string;
     baseAmount: number;
     packagePrice?: number;
     customerName: string;
@@ -1240,6 +1354,7 @@ export const api = {
     gstAmount: number;
     totalAmount: number;
     smsQueued?: boolean;
+    duplicate?: boolean;
   }> {
     const res = await fetchWithTimeout(
       `${API_BASE_URL}/api/service/book-pay-later`,
@@ -1248,7 +1363,7 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      25000
+      20000
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !(data?.bookingId || data?.bookingRef)) {

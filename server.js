@@ -422,6 +422,28 @@ function sanitizeBookingRef(ref) {
   return `SRV-${Date.now()}`;
 }
 
+// Bounded in-memory idempotency registries (prevents duplicate orders/emails/SMS on retries & double-clicks)
+const MAX_IDEMPOTENCY_ENTRIES = 5000;
+const ORDER_REUSE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const BOOKING_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const recentOrdersByKey = new Map();
+const processedPayLaterByRef = new Map();
+const processedPaymentsByKey = new Map();
+
+function pruneIdempotencyMap(map, ttlMs) {
+  const now = Date.now();
+  for (const [k, v] of map.entries()) {
+    if (!v || now - v.createdAt > ttlMs) {
+      map.delete(k);
+    }
+  }
+  while (map.size > MAX_IDEMPOTENCY_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 function getRazorpayClient() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
@@ -934,6 +956,7 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
       amount,
       packageId,
       existingBookingRef,
+      idempotencyKey,
       currency = 'INR',
       customerName,
       customerEmail,
@@ -967,7 +990,25 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
 
     const gst = computeGst(rawBase);
     const safeCurrency = currency === 'INR' ? 'INR' : 'INR';
-    const receipt = sanitizeBookingRef(existingBookingRef);
+    const rawKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+      ? idempotencyKey.trim()
+      : existingBookingRef;
+    const receipt = sanitizeBookingRef(rawKey);
+
+    // Reuse existing Razorpay order if identical checkout attempt retries within 10 minutes
+    pruneIdempotencyMap(recentOrdersByKey, ORDER_REUSE_TTL_MS);
+    const cachedOrder = recentOrdersByKey.get(receipt);
+    if (
+      cachedOrder &&
+      Date.now() - cachedOrder.createdAt <= ORDER_REUSE_TTL_MS &&
+      Math.abs(cachedOrder.baseAmount - gst.baseAmount) < 0.01
+    ) {
+      return res.json({
+        ...cachedOrder.response,
+        reused: true,
+      });
+    }
+
     const razorpay = getRazorpayClient();
 
     const order = await razorpay.orders.create({
@@ -992,7 +1033,7 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
       },
     });
 
-    return res.json({
+    const responsePayload = {
       orderId: order.id,
       amount: order.amount,
       currency: order.currency,
@@ -1002,7 +1043,15 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
       gstRate: gst.gstRate,
       gstAmount: gst.gstAmount,
       totalAmount: gst.totalAmount,
+    };
+
+    recentOrdersByKey.set(receipt, {
+      createdAt: Date.now(),
+      baseAmount: gst.baseAmount,
+      response: responsePayload,
     });
+
+    return res.json(responsePayload);
   } catch (err) {
     console.error('create-order error:', err);
     return res.status(500).json({
@@ -1016,6 +1065,8 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
 app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
   try {
     const {
+      bookingRef: clientBookingRef,
+      idempotencyKey,
       baseAmount,
       packagePrice,
       packageId,
@@ -1052,8 +1103,19 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       });
     }
 
+    const bookingRef = sanitizeBookingRef(clientBookingRef || idempotencyKey);
+
+    // Atomic duplicate-booking guard: return existing record without re-sending Email/SMS
+    pruneIdempotencyMap(processedPayLaterByRef, BOOKING_IDEMPOTENCY_TTL_MS);
+    const existingPayLater = processedPayLaterByRef.get(bookingRef);
+    if (existingPayLater) {
+      return res.status(200).json({
+        ...existingPayLater.response,
+        duplicate: true,
+      });
+    }
+
     const gst = computeGst(rawBase);
-    const bookingRef = `SRV-${Date.now()}`;
     const safeName = sanitizeText(customerName || 'Customer', 120);
     const safeEmail = sanitizeText(customerEmail, 160);
     const safePhone = sanitizeText(customerPhone, 20);
@@ -1080,6 +1142,25 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       address: safeAddress,
     });
 
+    const responsePayload = {
+      success: true,
+      bookingId: bookingRef,
+      bookingRef,
+      invoice,
+      paymentStatus: 'Pending',
+      paymentMethod: 'Pay After Service',
+      baseAmount: gst.baseAmount,
+      gstRate: gst.gstRate,
+      gstAmount: gst.gstAmount,
+      totalAmount: gst.totalAmount,
+      smsQueued: true,
+    };
+
+    processedPayLaterByRef.set(bookingRef, {
+      createdAt: Date.now(),
+      response: responsePayload,
+    });
+
     // Fire-and-forget independent notifications in background — respond immediately!
     queueNotificationsInBackground({
       bookingRef,
@@ -1099,19 +1180,7 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
-    return res.status(200).json({
-      success: true,
-      bookingId: bookingRef,
-      bookingRef,
-      invoice,
-      paymentStatus: 'Pending',
-      paymentMethod: 'Pay After Service',
-      baseAmount: gst.baseAmount,
-      gstRate: gst.gstRate,
-      gstAmount: gst.gstAmount,
-      totalAmount: gst.totalAmount,
-      smsQueued: true,
-    });
+    return res.status(200).json(responsePayload);
   } catch (err) {
     console.error('book-pay-later error:', err);
     return res.status(500).json({
@@ -1189,6 +1258,20 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
 
     const safeBookingRef = sanitizeBookingRef(bookingRef);
     const safePaymentId = sanitizeText(razorpay_payment_id, 100);
+    const safeOrderId = sanitizeText(razorpay_order_id, 100);
+
+    // Prevent duplicate notifications / double-processing if the same payment retries
+    pruneIdempotencyMap(processedPaymentsByKey, BOOKING_IDEMPOTENCY_TTL_MS);
+    const existingPayment =
+      processedPaymentsByKey.get(`pay:${safePaymentId}`) ||
+      processedPaymentsByKey.get(`ord:${safeOrderId}`);
+    if (existingPayment) {
+      return res.status(200).json({
+        ...existingPayment.response,
+        duplicate: true,
+      });
+    }
+
     const rawBasePrice = Number(baseAmount ?? packagePrice);
     const gst = computeGst(Number.isFinite(rawBasePrice) ? rawBasePrice : 0);
     const safeName = sanitizeText(customerName || 'Customer', 120);
@@ -1217,6 +1300,25 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
       address: safeAddress,
     });
 
+    const responsePayload = {
+      success: true,
+      verified: true,
+      bookingId: safeBookingRef,
+      bookingRef: safeBookingRef,
+      paymentId: safePaymentId,
+      invoice,
+      baseAmount: gst.baseAmount,
+      gstRate: gst.gstRate,
+      gstAmount: gst.gstAmount,
+      totalAmount: gst.totalAmount,
+      smsSent: false,
+      smsQueued: true,
+    };
+
+    const cacheRecord = { createdAt: Date.now(), response: responsePayload };
+    processedPaymentsByKey.set(`pay:${safePaymentId}`, cacheRecord);
+    processedPaymentsByKey.set(`ord:${safeOrderId}`, cacheRecord);
+
     // Fire-and-forget independent notifications in background — respond HTTP 200 immediately!
     queueNotificationsInBackground({
       bookingRef: safeBookingRef,
@@ -1236,20 +1338,7 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
       locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
-    return res.status(200).json({
-      success: true,
-      verified: true,
-      bookingId: safeBookingRef,
-      bookingRef: safeBookingRef,
-      paymentId: safePaymentId,
-      invoice,
-      baseAmount: gst.baseAmount,
-      gstRate: gst.gstRate,
-      gstAmount: gst.gstAmount,
-      totalAmount: gst.totalAmount,
-      smsSent: false,
-      smsQueued: true,
-    });
+    return res.status(200).json(responsePayload);
   } catch (err) {
     console.error('verify-and-notify error:', err);
     return res.status(500).json({

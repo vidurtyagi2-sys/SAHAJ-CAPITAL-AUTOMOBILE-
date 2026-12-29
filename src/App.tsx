@@ -19,6 +19,7 @@ import {
   ArrowUp,
   Compass,
   Menu,
+  Clock,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './firebase';
@@ -737,10 +738,42 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-neutral-50 text-black">
-      {/* TOP HEADER (Responsive single-row layout for mobile, tablet & laptop) */}
-      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b-2 border-[#DC2626] shadow-2xs">
-        <div className="w-full max-w-7xl mx-auto h-[60px] sm:h-[68px] lg:h-[72px] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
-          {/* Zone 1: Official Logo */}
+      {/* TOP UTILITY BAR (Standard website info strip on tablet & desktop) */}
+      <div className="hidden md:block w-full bg-neutral-950 text-neutral-200 border-b border-neutral-800">
+        <div className="w-full max-w-7xl mx-auto h-9 px-6 lg:px-8 flex items-center justify-between gap-4 text-[11px] lg:text-xs font-medium">
+          <div className="flex items-center gap-1.5 min-w-0 truncate">
+            <Clock className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+            <span className="truncate">
+              {BUSINESS_CONFIG.workingHours.days} · Doorstep:{' '}
+              {BUSINESS_CONFIG.workingHours.doorstepTimings}
+            </span>
+          </div>
+          <div className="flex items-center gap-4 shrink-0">
+            <a
+              href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
+              className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <PhoneCall className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+              <span>{BUSINESS_CONFIG.phoneDisplay}</span>
+            </a>
+            <span className="h-3 w-px bg-neutral-700" aria-hidden="true" />
+            <a
+              href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>WhatsApp</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* MAIN STICKY HEADER (Clean classic website navbar) */}
+      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200 shadow-xs">
+        <div className="w-full max-w-7xl mx-auto h-[60px] md:h-[70px] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 md:gap-4 min-w-0">
+          {/* Left: Brand Logo */}
           <button
             type="button"
             onClick={() => handleNavigateTab('home')}
@@ -749,10 +782,10 @@ export default function App() {
             <BrandLogo variant="compact" />
           </button>
 
-          {/* Zone 2: Laptop/Desktop Navigation Links (4 concise items — no duplicate Book link) */}
+          {/* Center: Desktop/Tablet Navigation Links (Matches md:hidden mobile bottom nav) */}
           <nav
             aria-label="Primary Navigation"
-            className="hidden lg:flex items-center gap-1 xl:gap-2 min-w-0"
+            className="hidden md:flex items-center gap-0.5 lg:gap-2 min-w-0"
           >
             {[
               { id: 'home' as const, label: 'Home' },
@@ -766,24 +799,25 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigateTab(item.id)}
-                  className={`relative px-3.5 xl:px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`relative px-2.5 lg:px-4 h-[70px] inline-flex items-center text-[13px] lg:text-sm whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
-                      ? 'font-extrabold bg-red-50'
-                      : 'font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black'
+                      ? 'font-extrabold'
+                      : 'font-semibold text-neutral-800 hover:text-black'
                   }`}
                 >
-                  {item.label}
-                  {isActive && (
-                    <span className="absolute bottom-0.5 left-3.5 right-3.5 h-0.5 rounded-full bg-[#DC2626]" />
-                  )}
+                  <span>{item.label}</span>
+                  <span
+                    className={`absolute bottom-0 left-2.5 right-2.5 lg:left-4 lg:right-4 h-[3px] rounded-t-full transition-opacity ${
+                      isActive ? 'bg-[#DC2626] opacity-100' : 'opacity-0'
+                    }`}
+                  />
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Right Actions (Balanced for Mobile, Tablet & Laptop) */}
+          {/* Right: Account, Primary CTA & Mobile Menu */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Customer Login / Profile */}
             <button
               type="button"
               onClick={() => {
@@ -799,14 +833,14 @@ export default function App() {
                   ? `Logged in as ${customerAccount.name}`
                   : 'Customer Login'
               }
-              className={`h-10 min-w-[40px] px-2.5 lg:px-3.5 rounded-xl border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer relative shrink-0 ${
+              className={`h-9 sm:h-10 min-w-[38px] sm:min-w-[40px] px-2 lg:px-3.5 rounded-lg border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer relative shrink-0 ${
                 customerAccount
                   ? 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
                   : 'border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-900'
               }`}
             >
               <UserCheck className="w-[18px] h-[18px] shrink-0" />
-              <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap max-w-[110px] truncate">
+              <span className="hidden lg:inline text-[13px] font-semibold whitespace-nowrap max-w-[110px] truncate">
                 {customerAccount
                   ? (customerAccount.name || 'Account').split(' ')[0]
                   : 'Login'}
@@ -819,23 +853,26 @@ export default function App() {
               </span>
             </button>
 
-            {/* Primary Book Service CTA */}
+            <span
+              className="hidden md:block h-5 w-px bg-neutral-200"
+              aria-hidden="true"
+            />
+
             <button
               type="button"
               onClick={() => handleNavigateTab('book')}
-              className="h-10 px-3 sm:px-4 lg:px-5 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-white font-extrabold text-xs sm:text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs shrink-0"
+              className="h-9 sm:h-10 px-3 sm:px-4 lg:px-5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-xs sm:text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs shrink-0"
             >
               <CalendarPlus className="w-4 h-4 shrink-0 text-white" />
               <span className="hidden sm:inline">Book Service</span>
               <span className="sm:hidden">Book</span>
             </button>
 
-            {/* Mobile & Tablet Menu Button (Hidden on Laptop/Desktop) */}
             <button
               type="button"
               onClick={() => setIsMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden h-10 w-10 rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="md:hidden h-9 w-9 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-black flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5 text-black" />
               <span className="sr-only">Navigation Menu</span>
