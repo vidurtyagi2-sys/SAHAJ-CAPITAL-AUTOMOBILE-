@@ -31,6 +31,8 @@ import {
   ExternalLink,
   X,
   Clock,
+  Stamp,
+  Upload,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -60,12 +62,12 @@ import {
   LinkedInIcon,
 } from './SocialMediaIcons';
 import { AdminPushNotificationSystem } from './AdminPushNotificationSystem';
-import { getSafeGoogleMapsUrl } from '../utils/safeUrl';
+import { getSafeGoogleMapsUrl, getSafeImageUrl } from '../utils/safeUrl';
 const TaxInvoiceView = React.lazy(() =>
   import('./TaxInvoiceView').then((m) => ({ default: m.TaxInvoiceView }))
 );
 import { getGoogleMapsLocationUrl } from '../utils/razorpay';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, api } from '../config/api';
 
 interface AdminPortalViewProps {
   bookings: BookingRecord[];
@@ -161,10 +163,168 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Dashboard Active Section ('bookings' | 'mechanics' | 'staff' | 'social' | 'recycle-bin')
+  // Dashboard Active Section ('bookings' | 'mechanics' | 'staff' | 'social' | 'invoice-stamp' | 'recycle-bin')
   const [activeAdminSection, setActiveAdminSection] = useState<
-    'bookings' | 'mechanics' | 'staff' | 'social' | 'recycle-bin'
+    'bookings' | 'mechanics' | 'staff' | 'social' | 'invoice-stamp' | 'recycle-bin'
   >('bookings');
+
+  // Authorized Signatory Stamp Settings State
+  const [savedStampUrl, setSavedStampUrl] = useState('');
+  const [stampUrlInput, setStampUrlInput] = useState('');
+  const [stampPreviewError, setStampPreviewError] = useState(false);
+  const [stampSaving, setStampSaving] = useState(false);
+  const [stampMsg, setStampMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.getInvoiceSettings().then((settings) => {
+      if (!active) return;
+      const url = getSafeImageUrl(settings.signatoryStampUrl);
+      setSavedStampUrl(url);
+      setStampUrlInput(url.startsWith('data:') ? '' : url);
+    });
+    const unsub = api.subscribeInvoiceSettings((settings) => {
+      const url = getSafeImageUrl(settings.signatoryStampUrl);
+      setSavedStampUrl(url);
+      setStampPreviewError(false);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const handleStampFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setStampMsg(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setStampMsg({
+        type: 'error',
+        text: 'Please upload a valid PNG, JPG, or WebP image file.',
+      });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setStampMsg({
+        type: 'error',
+        text: 'Image is too large. Please select a file under 4 MB.',
+      });
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const maxW = 600;
+          const maxH = 260;
+          let targetW = img.naturalWidth || maxW;
+          let targetH = img.naturalHeight || maxH;
+          const ratio = Math.min(maxW / targetW, maxH / targetH, 1);
+          targetW = Math.max(1, Math.round(targetW * ratio));
+          targetH = Math.max(1, Math.round(targetH * ratio));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas unavailable');
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          // Keep transparent PNG background intact for real stamp look
+          let optimizedDataUrl = canvas.toDataURL('image/png');
+          if (optimizedDataUrl.length > 350000) {
+            optimizedDataUrl = canvas.toDataURL('image/webp', 0.85);
+          }
+
+          setStampSaving(true);
+          await api.saveSignatoryStampUrl(optimizedDataUrl);
+          setSavedStampUrl(optimizedDataUrl);
+          setStampUrlInput('');
+          setStampPreviewError(false);
+          setStampMsg({
+            type: 'success',
+            text: 'Authorized Signatory stamp saved! It now appears on all invoices and PDF downloads.',
+          });
+        } catch {
+          setStampMsg({
+            type: 'error',
+            text: 'Could not save the stamp image to Firebase. Please try again or paste an HTTPS image URL.',
+          });
+        } finally {
+          setStampSaving(false);
+          e.target.value = '';
+        }
+      };
+      img.onerror = () => {
+        setStampMsg({
+          type: 'error',
+          text: 'Could not read the selected image file.',
+        });
+        e.target.value = '';
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveStampUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStampMsg(null);
+    const cleaned = getSafeImageUrl(stampUrlInput);
+    if (!cleaned || (!cleaned.startsWith('https://') && !cleaned.startsWith('http://'))) {
+      setStampMsg({
+        type: 'error',
+        text: 'Please enter a valid HTTPS image URL (e.g., Cloudinary URL).',
+      });
+      return;
+    }
+    setStampSaving(true);
+    try {
+      await api.saveSignatoryStampUrl(cleaned);
+      setSavedStampUrl(cleaned);
+      setStampPreviewError(false);
+      setStampMsg({
+        type: 'success',
+        text: 'Authorized Signatory stamp URL saved! All invoices will show this stamp.',
+      });
+    } catch {
+      setStampMsg({
+        type: 'error',
+        text: 'Failed to save stamp URL. Please check your connection and try again.',
+      });
+    } finally {
+      setStampSaving(false);
+    }
+  };
+
+  const handleRemoveStamp = async () => {
+    setStampMsg(null);
+    setStampSaving(true);
+    try {
+      await api.saveSignatoryStampUrl('');
+      setSavedStampUrl('');
+      setStampUrlInput('');
+      setStampPreviewError(false);
+      setStampMsg({
+        type: 'success',
+        text: 'Reset to the official default Authorized Signatory stamp & signature.',
+      });
+    } catch {
+      setStampMsg({
+        type: 'error',
+        text: 'Failed to remove stamp. Please try again.',
+      });
+    } finally {
+      setStampSaving(false);
+    }
+  };
 
   // Mechanic Management Form State
   const [mechName, setMechName] = useState('');
@@ -1081,6 +1241,22 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
         <button
           type="button"
+          onClick={() => {
+            setActiveAdminSection('invoice-stamp');
+            setStampMsg(null);
+          }}
+          className={`flex-1 sm:flex-initial min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeAdminSection === 'invoice-stamp'
+              ? 'bg-[#DC2626] text-black border border-red-800 shadow-xs'
+              : 'text-black hover:bg-red-50'
+          }`}
+        >
+          <Stamp className="w-4 h-4 text-black" />
+          <span>Invoice Stamp</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveAdminSection('recycle-bin')}
           className={`flex-1 sm:flex-initial min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
             activeAdminSection === 'recycle-bin'
@@ -1515,6 +1691,156 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <span>Save Social Media Links</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB: AUTHORIZED SIGNATORY STAMP (INVOICE SETTINGS)                   */}
+      {/* ==================================================================== */}
+      {activeAdminSection === 'invoice-stamp' && (
+        <div className="bg-white rounded-3xl border border-neutral-300 p-6 max-w-2xl space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+              <Stamp className="w-5 h-5 text-[#DC2626]" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-black">
+                Authorized Signatory Stamp &amp; Signature
+              </h2>
+              <p className="text-xs font-medium text-neutral-700 mt-0.5">
+                Upload a transparent PNG/JPG/WebP stamp image or paste a Cloudinary HTTPS URL. It automatically appears on every printed invoice and downloaded PDF for both Admin and Customer views.
+              </p>
+            </div>
+          </div>
+
+          {stampMsg && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs font-bold flex items-start gap-2 ${
+                stampMsg.type === 'success'
+                  ? 'bg-green-50 border-green-500 text-green-900'
+                  : 'bg-red-50 border-[#DC2626] text-black'
+              }`}
+            >
+              {stampMsg.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-green-700 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+              )}
+              <span>{stampMsg.text}</span>
+            </div>
+          )}
+
+          {/* Live Invoice Footer Preview */}
+          <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                Live Invoice Footer Preview
+              </p>
+              <p className="text-xs text-neutral-600 mt-1">
+                {savedStampUrl && !stampPreviewError
+                  ? 'Custom stamp is active and synced across all devices.'
+                  : 'Official default stamp & signature is active on all invoices.'}
+              </p>
+            </div>
+            <div className="flex flex-col items-end shrink-0 bg-white border border-neutral-200 rounded-xl px-5 py-3">
+              <span className="text-[11px] font-extrabold text-neutral-900">
+                For {BUSINESS_CONFIG.gstBillingAddress.name}
+              </span>
+              <div className="h-[72px] flex items-center justify-end my-1">
+                {savedStampUrl && !stampPreviewError ? (
+                  <img
+                    src={savedStampUrl}
+                    alt="Authorized Signatory Stamp Preview"
+                    crossOrigin="anonymous"
+                    onError={() => setStampPreviewError(true)}
+                    className="max-h-[68px] w-auto object-contain"
+                  />
+                ) : (
+                  <img
+                    src={BUSINESS_CONFIG.defaultSignatoryStampUrl}
+                    alt="Authorized Signatory Stamp Preview"
+                    crossOrigin="anonymous"
+                    className="max-h-[68px] w-auto object-contain mix-blend-multiply brightness-[1.72] contrast-[1.55] saturate-[1.25]"
+                  />
+                )}
+              </div>
+              <span className="text-[11px] font-bold text-neutral-800">
+                Authorized Signatory
+              </span>
+            </div>
+          </div>
+
+          {/* Direct File Upload */}
+          <div className="space-y-2">
+            <label
+              htmlFor="signatoryStampUpload"
+              className="block text-xs sm:text-sm font-extrabold text-black"
+            >
+              Upload Stamp Image (Recommended — PNG with transparent background)
+            </label>
+            <label
+              htmlFor="signatoryStampUpload"
+              className={`min-h-[48px] px-5 py-3 rounded-xl border-2 border-dashed border-[#DC2626] bg-red-50/50 hover:bg-red-50 text-black font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors ${
+                stampSaving ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              <Upload className="w-4 h-4 text-[#DC2626]" />
+              <span>{stampSaving ? 'Saving Stamp...' : 'Choose Stamp Image File'}</span>
+            </label>
+            <input
+              id="signatoryStampUpload"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={handleStampFileChange}
+              disabled={stampSaving}
+              className="sr-only"
+            />
+          </div>
+
+          {/* Or Paste Cloudinary / HTTPS Image URL */}
+          <form onSubmit={handleSaveStampUrl} className="space-y-3 pt-3 border-t border-neutral-200">
+            <label
+              htmlFor="signatoryStampUrlInput"
+              className="block text-xs sm:text-sm font-extrabold text-black"
+            >
+              Or Paste Cloudinary / HTTPS Image URL
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                id="signatoryStampUrlInput"
+                type="url"
+                value={stampUrlInput}
+                onChange={(e) => {
+                  setStampUrlInput(e.target.value);
+                  if (stampMsg) setStampMsg(null);
+                }}
+                placeholder="https://res.cloudinary.com/.../authorized-signatory.png"
+                className="flex-1 min-h-[46px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+              />
+              <button
+                type="submit"
+                disabled={stampSaving}
+                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#DC2626] hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{stampSaving ? 'Saving...' : 'Save URL'}</span>
+              </button>
+            </div>
+          </form>
+
+          {savedStampUrl && (
+            <div className="pt-2 border-t border-neutral-200">
+              <button
+                type="button"
+                onClick={handleRemoveStamp}
+                disabled={stampSaving}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-neutral-300 hover:bg-red-50 text-xs font-extrabold text-[#DC2626] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Reset to Default Stamp</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2561,12 +2887,12 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       {/* TAX INVOICE MODAL */}
       {invoiceModalBooking && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="invoice-modal-overlay fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto print:bg-white print:p-0"
           role="dialog"
           aria-modal="true"
           aria-label="Tax Invoice"
         >
-          <div className="bg-white w-full max-w-3xl rounded-3xl border-2 border-[#DC2626] p-4 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+          <div className="invoice-modal-panel bg-white w-full max-w-3xl rounded-3xl border-2 border-[#DC2626] p-4 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto print:border-0 print:rounded-none print:shadow-none print:max-h-none print:overflow-visible print:p-0">
             <React.Suspense
               fallback={
                 <div className="p-8 text-center text-xs font-extrabold text-neutral-600">
@@ -2577,6 +2903,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <TaxInvoiceView
                 booking={invoiceModalBooking}
                 compactModal
+                signatoryStampUrl={savedStampUrl}
                 onClose={() => setInvoiceModalBooking(null)}
               />
             </React.Suspense>

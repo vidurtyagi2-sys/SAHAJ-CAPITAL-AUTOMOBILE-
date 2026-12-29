@@ -61,6 +61,8 @@ export const BUSINESS_CONFIG = {
     line3: 'Ghaziabad, Uttar Pradesh – 201009, India',
     full: '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh – 201009, India',
   },
+  defaultSignatoryStampUrl:
+    '/assets/aistudio/WhatsApp_Image_2026-12-29_at_3.01.44_PM__2__0dd6e9a2.jpg',
   workingHours: {
     days: 'Monday – Sunday (All 7 Days Open)',
     timings: '8:30 AM – 8:00 PM',

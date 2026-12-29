@@ -880,12 +880,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       {/* Printable Tax Invoice Modal */}
       {invoiceBooking && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:bg-white print:p-0"
+          className="invoice-modal-overlay fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:bg-white print:p-0"
           role="dialog"
           aria-modal="true"
           aria-label="Tax Invoice"
         >
-          <div className="relative w-full max-w-3xl my-auto max-h-[94vh] overflow-y-auto print:max-h-none print:overflow-visible">
+          <div className="invoice-modal-panel relative w-full max-w-3xl my-auto max-h-[94vh] overflow-y-auto print:max-h-none print:overflow-visible">
             <button
               type="button"
               onClick={() => setInvoiceBooking(null)}

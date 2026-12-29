@@ -42,6 +42,12 @@ const MECHANICS_KEY = 'sahaj_capital_automobile_mechanics_v1';
 const STAFF_KEY = 'sca_service_staff_accounts_v1';
 const SOCIAL_KEY = 'sahaj_capital_social_links_v1';
 const CUSTOMERS_KEY = 'sca_registered_customers_v1';
+const INVOICE_SETTINGS_KEY = 'sca_invoice_settings_v1';
+
+export interface InvoiceSettings {
+  signatoryStampUrl?: string;
+  updatedAt?: number;
+}
 
 export interface BootstrapResponse {
   success: boolean;
@@ -1006,6 +1012,82 @@ export const api = {
 
     setLocalItem(SOCIAL_KEY, links);
     return true;
+  },
+
+  // Invoice Settings (Authorized Signatory Stamp) synced to Firebase RTDB
+  async getInvoiceSettings(): Promise<InvoiceSettings> {
+    try {
+      if (rtdb) {
+        const snap = await get(ref(rtdb, 'settings/invoice')).catch(() => null);
+        if (snap?.exists()) {
+          const data = snap.val() as InvoiceSettings;
+          const settings: InvoiceSettings = {
+            signatoryStampUrl:
+              typeof data?.signatoryStampUrl === 'string'
+                ? data.signatoryStampUrl.trim()
+                : '',
+            updatedAt: typeof data?.updatedAt === 'number' ? data.updatedAt : undefined,
+          };
+          setLocalItem(INVOICE_SETTINGS_KEY, settings);
+          return settings;
+        }
+      }
+    } catch (err) {
+      console.warn('Firebase RTDB getInvoiceSettings error:', err);
+    }
+
+    return getLocalItem<InvoiceSettings>(INVOICE_SETTINGS_KEY, {
+      signatoryStampUrl: '',
+    });
+  },
+
+  async saveSignatoryStampUrl(signatoryStampUrl: string): Promise<boolean> {
+    const cleanUrl = String(signatoryStampUrl ?? '').trim();
+    const payload: InvoiceSettings = {
+      signatoryStampUrl: cleanUrl,
+      updatedAt: Date.now(),
+    };
+    try {
+      if (rtdb) {
+        await set(ref(rtdb, 'settings/invoice'), payload);
+      }
+    } catch (err) {
+      console.warn('Firebase RTDB saveSignatoryStampUrl error:', err);
+      throw err;
+    }
+    setLocalItem(INVOICE_SETTINGS_KEY, payload);
+    return true;
+  },
+
+  subscribeInvoiceSettings(
+    callback: (settings: InvoiceSettings) => void
+  ): Unsubscribe {
+    if (!rtdb) return () => {};
+    const settingsRef = ref(rtdb, 'settings/invoice');
+    return onValue(
+      settingsRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const data = snapshot.val() as InvoiceSettings;
+          const settings: InvoiceSettings = {
+            signatoryStampUrl:
+              typeof data?.signatoryStampUrl === 'string'
+                ? data.signatoryStampUrl.trim()
+                : '',
+            updatedAt: typeof data?.updatedAt === 'number' ? data.updatedAt : undefined,
+          };
+          setLocalItem(INVOICE_SETTINGS_KEY, settings);
+          callback(settings);
+        } else {
+          const empty: InvoiceSettings = { signatoryStampUrl: '' };
+          setLocalItem(INVOICE_SETTINGS_KEY, empty);
+          callback(empty);
+        }
+      },
+      (error) => {
+        console.warn('Realtime invoice settings listener error:', error);
+      }
+    );
   },
 
   // REALTIME SUBSCRIPTIONS (WebSockets): Instantly pushes new bookings, alerts, and mechanics across all phones and devices

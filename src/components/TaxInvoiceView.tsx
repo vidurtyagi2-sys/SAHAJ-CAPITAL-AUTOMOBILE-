@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Printer,
+  Download,
+  Loader2,
+  AlertCircle,
   Home,
   Compass,
   CheckCircle2,
@@ -16,29 +19,108 @@ import {
   calculateServiceGst,
   formatINR,
 } from '../config/siteConfig';
+import { api } from '../config/api';
 import { BrandLogo } from './BrandLogo';
 import { CallIcon } from './CallIcon';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { getGoogleMapsLocationUrl } from '../utils/razorpay';
-import { getSafeGoogleMapsUrl } from '../utils/safeUrl';
+import { getSafeGoogleMapsUrl, getSafeImageUrl } from '../utils/safeUrl';
 
 interface TaxInvoiceViewProps {
   booking: BookingRecord;
   smsQueuedNote?: boolean;
+  signatoryStampUrl?: string;
   onTrackBooking?: (bookingId: string, phoneNumber: string) => void;
   onBackToHome?: () => void;
   onClose?: () => void;
   compactModal?: boolean;
 }
 
+async function waitForImagesInElement(container: HTMLElement, timeoutMs = 6000): Promise<void> {
+  if (document.fonts?.ready) {
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    } catch {
+      // Proceed even if font readiness rejects
+    }
+  }
+
+  const images = Array.from(container.querySelectorAll('img'));
+  await Promise.all(
+    images.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          if (img.complete) {
+            resolve();
+            return;
+          }
+          const timer = setTimeout(resolve, timeoutMs);
+          const done = () => {
+            clearTimeout(timer);
+            img.removeEventListener('load', done);
+            img.removeEventListener('error', done);
+            resolve();
+          };
+          img.addEventListener('load', done, { once: true });
+          img.addEventListener('error', done, { once: true });
+        })
+    )
+  );
+}
+
 export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
   booking,
   smsQueuedNote = false,
+  signatoryStampUrl,
   onTrackBooking,
   onBackToHome,
   onClose,
   compactModal = false,
 }) => {
+  const invoiceSheetRef = useRef<HTMLDivElement>(null);
+  const [fetchedStampUrl, setFetchedStampUrl] = useState<string>('');
+  const [stampLoadFailed, setStampLoadFailed] = useState<boolean>(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
+  const [pdfError, setPdfError] = useState<string>('');
+
+  // Load & subscribe to saved Authorized Signatory stamp URL from Admin Panel settings (Firebase RTDB)
+  useEffect(() => {
+    if (typeof signatoryStampUrl === 'string') {
+      setStampLoadFailed(false);
+      return;
+    }
+    let active = true;
+    api.getInvoiceSettings().then((settings) => {
+      if (!active) return;
+      setFetchedStampUrl(getSafeImageUrl(settings.signatoryStampUrl));
+      setStampLoadFailed(false);
+    });
+    const unsub = api.subscribeInvoiceSettings((settings) => {
+      setFetchedStampUrl(getSafeImageUrl(settings.signatoryStampUrl));
+      setStampLoadFailed(false);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [signatoryStampUrl]);
+
+  const customStampUrl = getSafeImageUrl(
+    typeof signatoryStampUrl === 'string' ? signatoryStampUrl : fetchedStampUrl
+  );
+  const activeStampUrl =
+    customStampUrl || getSafeImageUrl(BUSINESS_CONFIG.defaultSignatoryStampUrl);
+  const isDefaultPhotoStamp =
+    activeStampUrl === BUSINESS_CONFIG.defaultSignatoryStampUrl;
+
+  // Reset image error whenever the URL changes
+  useEffect(() => {
+    setStampLoadFailed(false);
+  }, [activeStampUrl]);
+
   const gst = calculateServiceGst(booking.baseAmount ?? booking.packagePrice);
   const gstAmount = booking.gstAmount ?? gst.gstAmount;
   const totalAmount = booking.totalAmount ?? gst.totalAmount;
@@ -77,6 +159,139 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
       `Location: ${booking.address || booking.customerLocation?.address || ''}`
   );
 
+  const handlePrintInvoice = () => {
+    setPdfError('');
+    window.print();
+  };
+
+  const handleDownloadPdf = async () => {
+    const element = invoiceSheetRef.current;
+    if (!element || isGeneratingPdf) return;
+
+    setPdfError('');
+    setIsGeneratingPdf(true);
+
+    try {
+      await waitForImagesInElement(element);
+
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
+
+      const captureWidth = 794;
+      const canvas = await html2canvas(element, {
+        useCORS: true,
+        allowTaint: false,
+        scale: 2,
+        backgroundColor: '#FFFFFF',
+        logging: false,
+        windowWidth: Math.max(captureWidth + 64, 900),
+        ignoreElements: (el) => {
+          if (!(el instanceof HTMLElement)) return false;
+          return (
+            el.classList.contains('print:hidden') ||
+            el.getAttribute('data-pdf-ignore') === 'true'
+          );
+        },
+        onclone: (_clonedDoc, clonedElement) => {
+          clonedElement.style.width = `${captureWidth}px`;
+          clonedElement.style.maxWidth = `${captureWidth}px`;
+          clonedElement.style.margin = '0';
+          clonedElement.style.borderRadius = '0';
+          clonedElement.style.boxShadow = 'none';
+          clonedElement.style.backgroundColor = '#FFFFFF';
+
+          // Pre-clean grey paper background on the default stamp photo for spotless cross-browser PDF rendering
+          const clonedStamp = clonedElement.querySelector(
+            'img[data-stamp-photo="true"]'
+          ) as HTMLImageElement | null;
+          if (clonedStamp && clonedStamp.complete && clonedStamp.naturalWidth > 0) {
+            try {
+              const c = document.createElement('canvas');
+              c.width = clonedStamp.naturalWidth;
+              c.height = clonedStamp.naturalHeight;
+              const ctx = c.getContext('2d');
+              if (ctx) {
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, c.width, c.height);
+                ctx.filter = 'brightness(1.72) contrast(1.55) saturate(1.25)';
+                ctx.drawImage(clonedStamp, 0, 0);
+                clonedStamp.src = c.toDataURL('image/png');
+                clonedStamp.style.filter = 'none';
+                clonedStamp.style.mixBlendMode = 'normal';
+              }
+            } catch {
+              // Keep original image if canvas preprocessing fails
+            }
+          }
+        },
+      });
+
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidthMm = pdf.internal.pageSize.getWidth();
+      const pageHeightMm = pdf.internal.pageSize.getHeight();
+      const marginMm = 10;
+      const printableWidthMm = pageWidthMm - marginMm * 2;
+      const printableHeightMm = pageHeightMm - marginMm * 2;
+
+      const imgData = canvas.toDataURL('image/png', 1.0);
+      const naturalHeightMm = (canvas.height * printableWidthMm) / canvas.width;
+
+      if (naturalHeightMm <= printableHeightMm * 1.25) {
+        // Fit cleanly onto a single crisp A4 portrait page so stamp/footer never splits
+        let drawWidth = printableWidthMm;
+        let drawHeight = naturalHeightMm;
+        if (drawHeight > printableHeightMm) {
+          const fitRatio = printableHeightMm / drawHeight;
+          drawWidth = printableWidthMm * fitRatio;
+          drawHeight = printableHeightMm;
+        }
+        const offsetX = (pageWidthMm - drawWidth) / 2;
+        pdf.addImage(imgData, 'PNG', offsetX, marginMm, drawWidth, drawHeight, undefined, 'FAST');
+      } else {
+        // Multi-page clean slicing for exceptionally tall invoices
+        let heightLeft = naturalHeightMm;
+        let positionY = marginMm;
+        pdf.addImage(imgData, 'PNG', marginMm, positionY, printableWidthMm, naturalHeightMm, undefined, 'FAST');
+        heightLeft -= printableHeightMm;
+
+        while (heightLeft > 0.5) {
+          positionY = marginMm - (naturalHeightMm - heightLeft);
+          pdf.addPage();
+          pdf.addImage(imgData, 'PNG', marginMm, positionY, printableWidthMm, naturalHeightMm, undefined, 'FAST');
+          heightLeft -= printableHeightMm;
+        }
+      }
+
+      const safeOrderId =
+        String(booking.bookingId || 'SCA-ORDER')
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]+/g, '-') || 'SCA-ORDER';
+
+      pdf.save(`Invoice-${safeOrderId}.pdf`);
+    } catch (err) {
+      console.error('Invoice PDF generation failed:', err);
+      setPdfError(
+        'Could not generate the PDF automatically. Opening print preview so you can save as PDF.'
+      );
+      setTimeout(() => {
+        try {
+          window.print();
+        } catch {
+          // Ignore print errors on restricted browsers
+        }
+      }, 250);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
   return (
     <div
       className={
@@ -111,7 +326,11 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
       )}
 
       {/* Printable Formal Tax Invoice Sheet */}
-      <div className="bg-white rounded-3xl border-2 border-neutral-900 overflow-hidden shadow-md print:border print:rounded-none print:shadow-none">
+      <div
+        id="invoice-print-area"
+        ref={invoiceSheetRef}
+        className="bg-white rounded-3xl border-2 border-neutral-900 overflow-hidden shadow-md print:border print:rounded-none print:shadow-none"
+      >
         {/* Formal Business Header */}
         <div className="bg-neutral-950 text-white px-6 py-5 sm:px-8 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-4 border-[#DC2626]">
           <div className="flex items-center gap-3.5">
@@ -165,9 +384,12 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
         </div>
 
         <div className="p-5 sm:p-8 space-y-6">
-          {/* Status Notice (non-print) */}
+          {/* Status Notice (non-print / non-PDF) */}
           {smsQueuedNote && (
-            <div className="print:hidden p-3.5 rounded-xl bg-green-50 border border-green-400 text-xs font-bold text-green-900 flex items-start gap-2">
+            <div
+              data-pdf-ignore="true"
+              className="print:hidden p-3.5 rounded-xl bg-green-50 border border-green-400 text-xs font-bold text-green-900 flex items-start gap-2"
+            >
               <CheckCircle2 className="w-4 h-4 text-green-700 shrink-0 mt-0.5" />
               <span>
                 {isPaid
@@ -205,6 +427,7 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
                   href={mapUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  data-pdf-ignore="true"
                   className="print:hidden inline-flex items-center gap-1 text-[11px] font-extrabold text-[#DC2626] hover:underline pt-0.5"
                 >
                   <ExternalLink className="w-3 h-3" />
@@ -332,6 +555,7 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
               {assignedPhone && (
                 <a
                   href={`tel:+91${assignedPhone}`}
+                  data-pdf-ignore="true"
                   className="print:hidden px-3.5 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-extrabold inline-flex items-center gap-1.5 self-start sm:self-center"
                 >
                   <CallIcon className="w-3.5 h-3.5" />
@@ -341,58 +565,106 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
             </div>
           )}
 
-          {/* Footer Disclaimer */}
-          <div className="pt-3 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-[11px] font-medium text-neutral-600">
-            <div className="space-y-0.5">
-              <p>
+          {/* Footer Disclaimer & Authorized Signatory Stamp */}
+          <div className="pt-4 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-end justify-between gap-5 text-[11px] font-medium text-neutral-600">
+            <div className="space-y-1 max-w-md">
+              <p className="font-semibold text-neutral-700">
                 Computer-generated tax invoice for doorstep automobile servicing.
               </p>
-              <p className="text-[10px] text-neutral-500">
+              <p className="text-[10px] text-neutral-500 leading-relaxed">
                 {BUSINESS_CONFIG.gstBillingAddress.label}:{' '}
                 {BUSINESS_CONFIG.gstBillingAddress.name},{' '}
                 {BUSINESS_CONFIG.gstBillingAddress.full}
               </p>
             </div>
-            <span className="font-bold text-neutral-800 shrink-0">
-              Authorized Signatory — {BUSINESS_CONFIG.gstBillingAddress.name}
-            </span>
+
+            <div className="flex flex-col items-end text-right shrink-0 sm:min-w-[200px]">
+              <span className="text-[11px] font-extrabold text-neutral-900 leading-snug">
+                For {BUSINESS_CONFIG.gstBillingAddress.name}
+              </span>
+              <div className="h-[72px] w-full flex items-center justify-end my-1">
+                {activeStampUrl && !stampLoadFailed ? (
+                  <img
+                    src={activeStampUrl}
+                    alt="Authorized Signatory Stamp"
+                    crossOrigin="anonymous"
+                    data-stamp-photo={isDefaultPhotoStamp ? 'true' : undefined}
+                    onError={() => setStampLoadFailed(true)}
+                    className={`max-h-[68px] w-auto object-contain select-none ${
+                      isDefaultPhotoStamp
+                        ? 'mix-blend-multiply brightness-[1.72] contrast-[1.55] saturate-[1.25]'
+                        : ''
+                    }`}
+                  />
+                ) : (
+                  <div
+                    aria-label="Signature line"
+                    className="w-44 h-[44px] border-b border-neutral-800"
+                  />
+                )}
+              </div>
+              <span className="text-[11px] font-bold text-neutral-800 leading-snug">
+                Authorized Signatory
+              </span>
+            </div>
           </div>
 
-          {/* Action Buttons (Hidden when printing) */}
-          <div className="print:hidden space-y-2.5 pt-2">
+          {/* PDF Error Toast (Hidden when printing/PDF) */}
+          {pdfError && (
+            <div
+              role="alert"
+              data-pdf-ignore="true"
+              className="print:hidden p-3 rounded-xl bg-red-50 border border-[#DC2626] text-xs font-bold text-black flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+              <span>{pdfError}</span>
+            </div>
+          )}
+
+          {/* Action Buttons (Hidden when printing / generating PDF) */}
+          <div data-pdf-ignore="true" className="print:hidden space-y-2.5 pt-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-black hover:bg-neutral-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                onClick={handlePrintInvoice}
+                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-black hover:bg-neutral-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Printer className="w-4 h-4" />
-                <span>Print / Download Invoice</span>
+                <span>Print Invoice</span>
               </button>
 
-              {onTrackBooking ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onTrackBooking(booking.bookingId, booking.phoneNumber)
-                  }
-                  className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Compass className="w-4 h-4" />
-                  <span>Track / Pay Pending</span>
-                </button>
-              ) : (
-                <a
-                  href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}?text=${whatsappText}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1faa53] text-white font-extrabold text-sm flex items-center justify-center gap-2"
-                >
-                  <WhatsAppIcon className="w-4 h-4" />
-                  <span>Share on WhatsApp</span>
-                </a>
-              )}
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={isGeneratingPdf}
+                className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-red-700 disabled:opacity-70 disabled:cursor-not-allowed text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {isGeneratingPdf ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Generating PDF...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download Invoice PDF</span>
+                  </>
+                )}
+              </button>
             </div>
+
+            {onTrackBooking && (
+              <button
+                type="button"
+                onClick={() =>
+                  onTrackBooking(booking.bookingId, booking.phoneNumber)
+                }
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Compass className="w-4 h-4" />
+                <span>Track / Pay Pending</span>
+              </button>
+            )}
 
             {onBackToHome && (
               <button
