@@ -1185,10 +1185,10 @@ export default function App() {
       {/* WELL-ORGANIZED PROFESSIONAL FOOTER */}
       <footer className="w-full bg-white border-t-2 border-[#DC2626] pb-24 md:pb-10 pt-8 sm:pt-10 text-black">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-          {/* Top 3-Column Structured Grid */}
+          {/* Top 2-Column Structured Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-6 lg:gap-8 pb-8 border-b border-neutral-200">
-            {/* Section 1: Brand Identity & Addresses (5 cols) */}
-            <div className="lg:col-span-5 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
+            {/* Section 1: Brand Identity & Addresses (7 cols) */}
+            <div className="lg:col-span-7 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
               <div className="flex items-start gap-3.5">
                 <BrandLogo variant="compact" showTagline={false} />
                 <div className="min-w-0">
@@ -1234,8 +1234,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Section 2: Quick Navigation & Direct Helpline (4 cols) */}
-            <div className="lg:col-span-4 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
+            {/* Section 2: Quick Navigation & Direct Helpline (5 cols) */}
+            <div className="lg:col-span-5 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
               <div>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-black mb-3 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-[#DC2626] inline-block" />
@@ -1316,29 +1316,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Section 3: Admin & Staff Access (3 cols) */}
-            <div className="md:col-span-2 lg:col-span-3 bg-neutral-50/70 rounded-2xl p-5 border border-neutral-200 flex flex-col justify-between space-y-4">
-              <div>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-black mb-1.5 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#DC2626] inline-block" />
-                  <span>Admin &amp; Staff Access</span>
-                </h3>
-                <p className="text-xs font-medium text-black leading-relaxed">
-                  Authorized access for mechanics, team supervisors, and workshop management.
-                </p>
-              </div>
-
-              <div className="pt-2 border-t border-neutral-200/80">
-                <button
-                  type="button"
-                  onClick={() => handleNavigateTab('admin-login')}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-neutral-300 hover:border-[#DC2626] bg-white hover:bg-red-50 text-xs font-extrabold text-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-2xs"
-                >
-                  <AdminTeamIcon className="w-4 h-4 text-[#DC2626]" />
-                  <span>Admin Login Staff</span>
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* Bottom Bar: Social Media Channels & Copyright */}
@@ -1368,40 +1345,53 @@ export default function App() {
               </div>
             </div>
 
-            {/* 3 Social Links in a clean uniform 3-col grid */}
-            <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
-              <a
-                href={getSafeExternalUrl(socialLinks.facebook, 'https://www.facebook.com/')}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Follow us on Facebook"
-                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
-              >
-                <FacebookIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                <span>Facebook</span>
-              </a>
+            {/* 3 Social Links + compact Admin & Staff Access button below */}
+            <div className="flex flex-col items-stretch lg:items-end gap-2.5">
+              <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                <a
+                  href={getSafeExternalUrl(socialLinks.facebook, 'https://www.facebook.com/')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Follow us on Facebook"
+                  className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
+                >
+                  <FacebookIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                  <span>Facebook</span>
+                </a>
 
-              <a
-                href={getSafeExternalUrl(socialLinks.instagram, 'https://www.instagram.com/')}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Follow us on Instagram"
-                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
-              >
-                <InstagramIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                <span>Instagram</span>
-              </a>
+                <a
+                  href={getSafeExternalUrl(socialLinks.instagram, 'https://www.instagram.com/')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Follow us on Instagram"
+                  className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
+                >
+                  <InstagramIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                  <span>Instagram</span>
+                </a>
 
-              <a
-                href={getSafeExternalUrl(socialLinks.youtube, 'https://www.youtube.com/')}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Subscribe on YouTube"
-                className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
-              >
-                <YouTubeIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                <span>YouTube</span>
-              </a>
+                <a
+                  href={getSafeExternalUrl(socialLinks.youtube, 'https://www.youtube.com/')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Subscribe on YouTube"
+                  className="min-h-[42px] px-2 sm:px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-neutral-300 hover:border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shadow-2xs"
+                >
+                  <YouTubeIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                  <span>YouTube</span>
+                </a>
+              </div>
+
+              <div className="flex justify-center lg:justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleNavigateTab('admin-login')}
+                  className="px-3 py-1.5 rounded-lg border border-neutral-300 hover:border-[#DC2626] bg-neutral-50 hover:bg-red-50 text-[11px] font-bold text-neutral-700 hover:text-[#DC2626] inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                >
+                  <AdminTeamIcon className="w-3.5 h-3.5 text-[#DC2626]" />
+                  <span>Admin &amp; Staff Access</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
