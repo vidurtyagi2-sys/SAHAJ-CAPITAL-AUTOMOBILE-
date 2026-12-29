@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Wrench } from 'lucide-react';
 
 interface ResilientImageProps {
@@ -7,6 +7,8 @@ interface ResilientImageProps {
   className?: string;
   fallbackTitle?: string;
   eager?: boolean;
+  width?: number;
+  height?: number;
 }
 
 export const ResilientImage: React.FC<ResilientImageProps> = ({
@@ -15,18 +17,24 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
   className = '',
   fallbackTitle = 'SAHAJ CAPITAL AUTOMOBILE',
   eager = false,
+  width,
+  height,
 }) => {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
 
   if (hasError || !src) {
     return (
       <div
-        className={`bg-gradient-to-br from-red-500 via-[#DC2626] to-red-700 flex flex-col items-center justify-center p-6 text-black text-center ${className}`}
+        className={`bg-gradient-to-br from-red-500 via-[#DC2626] to-red-700 flex flex-col items-center justify-center p-6 text-white text-center ${className}`}
         role="img"
         aria-label={alt}
       >
-        <Wrench className="w-10 h-10 text-black mb-2" />
-        <span className="text-xs font-bold tracking-wide text-black">
+        <Wrench className="w-10 h-10 text-white mb-2" />
+        <span className="text-xs font-bold tracking-wide text-white">
           {fallbackTitle}
         </span>
       </div>
@@ -37,6 +45,8 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
     <img
       src={src}
       alt={alt}
+      width={width}
+      height={height}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={className}

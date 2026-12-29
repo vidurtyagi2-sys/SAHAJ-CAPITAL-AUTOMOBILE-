@@ -24,7 +24,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
   }?text=${encodeURIComponent(BUSINESS_CONFIG.whatsappDefaultMessage)}`;
 
   return (
-    <div className="py-5 sm:py-8 space-y-8 pb-12 text-black">
+    <div className="py-6 sm:py-10 space-y-8 sm:space-y-12 pb-8 text-black w-full">
       {/* Top Brand Identity Card */}
       <div className="bg-white rounded-3xl border-2 border-[#DC2626] p-6 sm:p-10 text-center">
         <div className="flex justify-center mb-5">
@@ -76,9 +76,9 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
       </div>
 
       {/* Contact Channels Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* 1. Call Us */}
-        <div className="bg-white rounded-2xl border border-neutral-300 p-6 flex flex-col justify-between">
+        <div className="bg-white rounded-2xl border border-neutral-300 p-6 h-full flex flex-col justify-between">
           <div>
             <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center mb-4">
               <CallIcon className="w-6 h-6" />
@@ -107,7 +107,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
         </div>
 
         {/* 2. WhatsApp */}
-        <div className="bg-white rounded-2xl border border-neutral-300 p-6 flex flex-col justify-between">
+        <div className="bg-white rounded-2xl border border-neutral-300 p-6 h-full flex flex-col justify-between">
           <div>
             <div className="w-12 h-12 rounded-2xl bg-white border border-red-200 flex items-center justify-center mb-4 p-1.5">
               <WhatsAppIcon className="w-full h-full" />
@@ -138,7 +138,7 @@ export const ContactView: React.FC<ContactViewProps> = ({ onNavigateBook }) => {
         </div>
 
         {/* 3. Email */}
-        <div className="bg-white rounded-2xl border border-neutral-300 p-6 flex flex-col justify-between">
+        <div className="bg-white rounded-2xl border border-neutral-300 p-6 h-full flex flex-col justify-between">
           <div>
             <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-[#DC2626] flex items-center justify-center mb-4">
               <Mail className="w-6 h-6" />

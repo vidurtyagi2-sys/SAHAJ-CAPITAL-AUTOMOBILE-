@@ -60,8 +60,12 @@ import {
   LinkedInIcon,
 } from './SocialMediaIcons';
 import { AdminPushNotificationSystem } from './AdminPushNotificationSystem';
-import { TaxInvoiceView } from './TaxInvoiceView';
+import { getSafeGoogleMapsUrl } from '../utils/safeUrl';
+const TaxInvoiceView = React.lazy(() =>
+  import('./TaxInvoiceView').then((m) => ({ default: m.TaxInvoiceView }))
+);
 import { getGoogleMapsLocationUrl } from '../utils/razorpay';
+import { API_BASE_URL } from '../config/api';
 
 interface AdminPortalViewProps {
   bookings: BookingRecord[];
@@ -95,13 +99,14 @@ interface AdminPortalViewProps {
   isRefreshing?: boolean;
 }
 
-const ADMIN_SESSION_KEY = 'sca_service_admin_session_user_v1';
-const STAFF_STORAGE_KEY = 'sca_service_staff_accounts_v1';
+const LEGACY_ADMIN_SESSION_KEY = 'sca_service_admin_session_user_v1';
+const LEGACY_STAFF_STORAGE_KEY = 'sca_service_staff_accounts_v1';
 
 interface LoggedInUser {
   name: string;
   loginId: string;
   role: string;
+  isOwner?: boolean;
 }
 
 export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
@@ -129,46 +134,30 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   onRefreshData,
   isRefreshing = false,
 }) => {
-  // Persisted Staff Accounts created by Owner/Admin
-  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>(() => {
-    try {
-      const saved = localStorage.getItem(STAFF_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return [];
-  });
+  // Server-managed Staff Accounts (no plaintext passwords ever returned or stored in browser)
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [isLoadingStaff, setIsLoadingStaff] = useState(false);
 
+  // Purge any legacy browser-stored plaintext session/staff keys on mount
   useEffect(() => {
     try {
-      localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(staffAccounts));
+      sessionStorage.removeItem(LEGACY_ADMIN_SESSION_KEY);
+      localStorage.removeItem(LEGACY_STAFF_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
-  }, [staffAccounts]);
+  }, []);
 
-  // Logged-in Admin or Staff Session
-  const [currentUser, setCurrentUser] = useState<LoggedInUser | null>(() => {
-    try {
-      const saved = sessionStorage.getItem(ADMIN_SESSION_KEY);
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch {
-      // Ignore
-    }
-    return null;
-  });
+  // Logged-in Admin or Staff Session (signed Bearer token held strictly in JS memory)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<LoggedInUser | null>(null);
 
   // Login Form State
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // Dashboard Active Section ('bookings' | 'mechanics' | 'staff' | 'social' | 'recycle-bin')
   const [activeAdminSection, setActiveAdminSection] = useState<
@@ -486,89 +475,130 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffLoginId, setNewStaffLoginId] = useState('');
   const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
   const [newStaffRole, setNewStaffRole] = useState('Service Manager / Staff');
   const [staffFormError, setStaffFormError] = useState('');
   const [staffSuccessMsg, setStaffSuccessMsg] = useState('');
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const fetchStaffAccountsFromServer = async (token: string) => {
+    setIsLoadingStaff(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/staff`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        setAuthToken(null);
+        setCurrentUser(null);
+        setStaffAccounts([]);
+        setLoginError('Your session expired. Please sign in again.');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data?.staffAccounts)) {
+        setStaffAccounts(data.staffAccounts);
+      }
+    } catch {
+      // Keep current list on transient network failure
+    } finally {
+      setIsLoadingStaff(false);
+    }
+  };
+
+  useEffect(() => {
+    if (authToken) {
+      void fetchStaffAccountsFromServer(authToken);
+    }
+  }, [authToken]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedId = loginId.trim().toLowerCase();
-    const validEmail = BUSINESS_CONFIG.adminAuth.adminId.toLowerCase();
-    const validAlt = BUSINESS_CONFIG.adminAuth.alternateId.toLowerCase();
-    const validPhone = '9548984717';
-
-    const isOwnerMatch =
-      (trimmedId === validEmail ||
-        trimmedId === validAlt ||
-        trimmedId === validPhone ||
-        trimmedId === '09548984717') &&
-      password === BUSINESS_CONFIG.adminAuth.password;
-
-    if (isOwnerMatch) {
-      const userObj: LoggedInUser = {
-        name: 'Owner / Super Admin',
-        loginId: BUSINESS_CONFIG.email,
-        role: 'Owner',
-      };
-      setCurrentUser(userObj);
-      setLoginError('');
-      try {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(userObj));
-      } catch {
-        // Ignore
-      }
+    const trimmedId = loginId.trim();
+    if (!trimmedId || !password) {
+      setLoginError('Please enter both your Admin/Staff Login ID and Password.');
       return;
     }
 
-    // Check against generated Staff IDs
-    const matchedStaff = staffAccounts.find(
-      (s) =>
-        s.loginId.trim().toLowerCase() === trimmedId && s.password === password
-    );
+    setIsLoggingIn(true);
+    setLoginError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loginId: trimmedId, password }),
+      });
+      const data = await res.json().catch(() => ({}));
 
-    if (matchedStaff) {
-      const userObj: LoggedInUser = {
-        name: matchedStaff.name,
-        loginId: matchedStaff.loginId,
-        role: matchedStaff.role,
-      };
-      setCurrentUser(userObj);
-      setLoginError('');
-      try {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(userObj));
-      } catch {
-        // Ignore
+      if (!res.ok || !data?.success || !data?.token || !data?.user) {
+        setLoginError(
+          data?.error ||
+            'Invalid Admin/Staff ID or Password. Please check your credentials and try again.'
+        );
+        return;
       }
-      return;
-    }
 
-    setLoginError(
-      'Invalid Admin/Staff ID or Password. Please check your credentials and try again.'
-    );
+      const userObj: LoggedInUser = {
+        name: String(data.user.name || 'Admin'),
+        loginId: String(data.user.loginId || trimmedId),
+        role: String(data.user.role || 'Staff'),
+        isOwner: Boolean(data.user.isOwner),
+      };
+      setAuthToken(String(data.token));
+      setCurrentUser(userObj);
+      setPassword('');
+      setLoginError('');
+    } catch {
+      setLoginError(
+        'Could not reach the authentication server. Please check your internet connection and try again.'
+      );
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   const handleLogout = () => {
+    const tokenToRevoke = authToken;
+    setAuthToken(null);
     setCurrentUser(null);
+    setStaffAccounts([]);
     setLoginId('');
     setPassword('');
-    try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    } catch {
-      // Ignore
+    setStaffFormError('');
+    setStaffSuccessMsg('');
+    if (tokenToRevoke) {
+      fetch(`${API_BASE_URL}/api/admin/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {
+        // Ignore network errors during logout
+      });
     }
   };
 
   const handleGenerateRandomStaffCredentials = () => {
-    const randomNum = Math.floor(100 + Math.random() * 900);
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$';
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    const numBytes = new Uint16Array(1);
+    crypto.getRandomValues(numBytes);
+    const randomNum = 100 + (numBytes[0] % 900);
+    const generatedPass = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
     setNewStaffLoginId(`staff${randomNum}@sca`);
-    setNewStaffPassword(`sca#${Math.floor(1000 + Math.random() * 9000)}`);
+    setNewStaffPassword(generatedPass);
+    setShowNewStaffPassword(true);
     setStaffFormError('');
   };
 
-  const handleCreateStaffAccount = (e: React.FormEvent) => {
+  const handleCreateStaffAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setStaffFormError('');
     setStaffSuccessMsg('');
+
+    if (!authToken || !currentUser?.isOwner) {
+      setStaffFormError('Only the Owner account can create new Staff IDs.');
+      return;
+    }
 
     const cleanName = newStaffName.trim();
     const cleanId = newStaffLoginId.trim();
@@ -584,51 +614,82 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       );
       return;
     }
-    if (!cleanPass || cleanPass.length < 4) {
+    if (!cleanPass || cleanPass.length < 6) {
       setStaffFormError(
-        'Please enter a Staff Password (at least 4 characters).'
+        'Please enter a Staff Password (at least 6 characters).'
       );
       return;
     }
 
-    const exists = staffAccounts.some(
-      (s) => s.loginId.toLowerCase() === cleanId.toLowerCase()
-    );
-    if (
-      exists ||
-      cleanId.toLowerCase() === 'admin' ||
-      cleanId.toLowerCase() === BUSINESS_CONFIG.adminAuth.adminId.toLowerCase()
-    ) {
-      setStaffFormError(
-        'This Login ID already exists. Please choose a different Staff ID.'
+    setIsSavingStaff(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/staff`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          loginId: cleanId,
+          password: cleanPass,
+          role: newStaffRole,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        handleLogout();
+        setLoginError('Your session expired. Please sign in again.');
+        return;
+      }
+      if (!res.ok || !data?.staff) {
+        setStaffFormError(data?.error || 'Could not create staff account.');
+        return;
+      }
+
+      setStaffAccounts((prev) => [data.staff as StaffAccount, ...prev]);
+      setNewStaffName('');
+      setNewStaffLoginId('');
+      setNewStaffPassword('');
+      setShowNewStaffPassword(false);
+      setStaffSuccessMsg(
+        `Staff ID "${data.staff.loginId}" created for ${data.staff.name}. Share the password now — for security, it is hashed on the server and cannot be viewed again.`
       );
-      return;
+    } catch {
+      setStaffFormError(
+        'Could not connect to the backend server to save this Staff ID.'
+      );
+    } finally {
+      setIsSavingStaff(false);
     }
-
-    const newAccount: StaffAccount = {
-      id: `STF-${Date.now()}`,
-      name: cleanName,
-      loginId: cleanId,
-      password: cleanPass,
-      role: newStaffRole,
-      createdAt: new Date().toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }),
-    };
-
-    setStaffAccounts((prev) => [newAccount, ...prev]);
-    setNewStaffName('');
-    setNewStaffLoginId('');
-    setNewStaffPassword('');
-    setStaffSuccessMsg(
-      `Staff ID "${newAccount.loginId}" created for ${newAccount.name}! They can now log in and view the full Admin Dashboard.`
-    );
   };
 
-  const handleDeleteStaff = (id: string) => {
-    setStaffAccounts((prev) => prev.filter((s) => s.id !== id));
+  const handleDeleteStaff = async (id: string) => {
+    if (!authToken || !currentUser?.isOwner) return;
+    setStaffFormError('');
+    setStaffSuccessMsg('');
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/admin/staff/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        handleLogout();
+        setLoginError('Your session expired. Please sign in again.');
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setStaffFormError(data?.error || 'Could not remove staff account.');
+        return;
+      }
+      setStaffAccounts((prev) => prev.filter((s) => s.id !== id));
+    } catch {
+      setStaffFormError('Could not reach the backend server to remove this Staff ID.');
+    }
   };
 
   const handleExportCSV = () => {
@@ -818,10 +879,15 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[50px] py-3 px-6 rounded-xl bg-[#DC2626] hover:bg-red-700 active:scale-[0.99] border border-red-800 text-black font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
+              disabled={isLoggingIn}
+              className="w-full min-h-[50px] py-3 px-6 rounded-xl bg-[#DC2626] hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.99] border border-red-800 text-black font-extrabold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
             >
-              <Lock className="w-4 h-4 text-black" />
-              <span>LOGIN TO DASHBOARD</span>
+              {isLoggingIn ? (
+                <RefreshCw className="w-4 h-4 text-black animate-spin" />
+              ) : (
+                <Lock className="w-4 h-4 text-black" />
+              )}
+              <span>{isLoggingIn ? 'VERIFYING...' : 'LOGIN TO DASHBOARD'}</span>
             </button>
           </form>
         </div>
@@ -1466,105 +1532,137 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleCreateStaffAccount} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="staffName"
-                  className="block text-xs font-extrabold text-black mb-1"
-                >
-                  Staff Member Name <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  id="staffName"
-                  type="text"
-                  value={newStaffName}
-                  onChange={(e) => setNewStaffName(e.target.value)}
-                  placeholder="e.g. Rahul Kumar"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-                />
+            {!currentUser.isOwner ? (
+              <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-200 text-xs font-semibold text-black flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                <span>
+                  Only the <strong>Owner</strong> account can create or remove Staff Login IDs.
+                </span>
               </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
+            ) : (
+              <form onSubmit={handleCreateStaffAccount} className="space-y-4">
+                <div>
                   <label
-                    htmlFor="staffLoginId"
-                    className="block text-xs font-extrabold text-black"
+                    htmlFor="staffName"
+                    className="block text-xs font-extrabold text-black mb-1"
                   >
-                    Staff Login ID / Username{' '}
+                    Staff Member Name <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    id="staffName"
+                    type="text"
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    placeholder="e.g. Rahul Kumar"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="staffLoginId"
+                      className="block text-xs font-extrabold text-black"
+                    >
+                      Staff Login ID / Username{' '}
+                      <span className="text-[#DC2626]">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleGenerateRandomStaffCredentials}
+                      className="text-[11px] font-extrabold text-black underline hover:text-[#DC2626] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3 text-[#DC2626]" />
+                      <span>Auto-Generate ID &amp; Pass</span>
+                    </button>
+                  </div>
+                  <input
+                    id="staffLoginId"
+                    type="text"
+                    value={newStaffLoginId}
+                    onChange={(e) => setNewStaffLoginId(e.target.value)}
+                    placeholder="e.g. rahul@sca or 9876543210"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-mono text-black font-bold placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="staffPassword"
+                    className="block text-xs font-extrabold text-black mb-1"
+                  >
+                    Staff Password (min 6 chars){' '}
                     <span className="text-[#DC2626]">*</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleGenerateRandomStaffCredentials}
-                    className="text-[11px] font-extrabold text-black underline hover:text-[#DC2626] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <KeyRound className="w-3 h-3 text-[#DC2626]" />
-                    <span>Auto-Generate ID &amp; Pass</span>
-                  </button>
+                  <div className="relative">
+                    <input
+                      id="staffPassword"
+                      type={showNewStaffPassword ? 'text' : 'password'}
+                      value={newStaffPassword}
+                      onChange={(e) => setNewStaffPassword(e.target.value)}
+                      placeholder="Enter password for staff"
+                      className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-mono text-black font-bold placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewStaffPassword(!showNewStaffPassword)}
+                      aria-label={showNewStaffPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-black hover:text-[#DC2626] cursor-pointer"
+                    >
+                      {showNewStaffPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-medium text-neutral-600 mt-1">
+                    Passwords are hashed on the server and cannot be viewed after saving.
+                  </p>
                 </div>
-                <input
-                  id="staffLoginId"
-                  type="text"
-                  value={newStaffLoginId}
-                  onChange={(e) => setNewStaffLoginId(e.target.value)}
-                  placeholder="e.g. rahul@sca or 9876543210"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-mono text-black font-bold placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-                />
-              </div>
 
-              <div>
-                <label
-                  htmlFor="staffPassword"
-                  className="block text-xs font-extrabold text-black mb-1"
-                >
-                  Staff Password <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  id="staffPassword"
-                  type="text"
-                  value={newStaffPassword}
-                  onChange={(e) => setNewStaffPassword(e.target.value)}
-                  placeholder="Enter password for staff"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-mono text-black font-bold placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-                />
-              </div>
+                <div>
+                  <label
+                    htmlFor="staffRole"
+                    className="block text-xs font-extrabold text-black mb-1"
+                  >
+                    Designation / Role
+                  </label>
+                  <select
+                    id="staffRole"
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  >
+                    <option value="Service Manager / Staff">
+                      Service Manager / Staff (Full Dashboard Access)
+                    </option>
+                    <option value="Workshop Supervisor">
+                      Workshop Supervisor (Full Dashboard Access)
+                    </option>
+                    <option value="Senior Mechanic">
+                      Senior Mechanic (Full Dashboard Access)
+                    </option>
+                    <option value="Support Executive">
+                      Support Executive (Full Dashboard Access)
+                    </option>
+                  </select>
+                </div>
 
-              <div>
-                <label
-                  htmlFor="staffRole"
-                  className="block text-xs font-extrabold text-black mb-1"
+                <button
+                  type="submit"
+                  disabled={isSavingStaff}
+                  className="w-full min-h-[48px] py-3 px-5 rounded-xl bg-[#DC2626] hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed border border-red-800 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
                 >
-                  Designation / Role
-                </label>
-                <select
-                  id="staffRole"
-                  value={newStaffRole}
-                  onChange={(e) => setNewStaffRole(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-                >
-                  <option value="Service Manager / Staff">
-                    Service Manager / Staff (Full Dashboard Access)
-                  </option>
-                  <option value="Workshop Supervisor">
-                    Workshop Supervisor (Full Dashboard Access)
-                  </option>
-                  <option value="Senior Mechanic">
-                    Senior Mechanic (Full Dashboard Access)
-                  </option>
-                  <option value="Support Executive">
-                    Support Executive (Full Dashboard Access)
-                  </option>
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full min-h-[48px] py-3 px-5 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-              >
-                <UserPlus className="w-4 h-4 text-black" />
-                <span>Create Staff Login ID</span>
-              </button>
-            </form>
+                  {isSavingStaff ? (
+                    <RefreshCw className="w-4 h-4 text-black animate-spin" />
+                  ) : (
+                    <UserPlus className="w-4 h-4 text-black" />
+                  )}
+                  <span>{isSavingStaff ? 'Saving Staff ID...' : 'Create Staff Login ID'}</span>
+                </button>
+              </form>
+            )}
           </div>
 
           {/* Right Column: Active Staff Accounts Directory */}
@@ -1580,14 +1678,18 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       Active Staff Login IDs ({staffAccounts.length})
                     </h2>
                     <p className="text-xs font-medium text-black">
-                      Share these credentials with your staff so they can log in
-                      to the Admin Dashboard
+                      Staff passwords are securely hashed on the server and never displayed
                     </p>
                   </div>
                 </div>
               </div>
 
-              {staffAccounts.length === 0 ? (
+              {isLoadingStaff ? (
+                <div className="py-12 text-center bg-neutral-50 rounded-2xl border border-neutral-200 p-6">
+                  <RefreshCw className="w-6 h-6 text-[#DC2626] mx-auto mb-2 animate-spin" />
+                  <p className="text-xs font-bold text-black">Loading staff accounts...</p>
+                </div>
+              ) : staffAccounts.length === 0 ? (
                 <div className="py-12 text-center bg-neutral-50 rounded-2xl border border-neutral-200 p-6">
                   <Users className="w-8 h-8 text-[#DC2626] mx-auto mb-2" />
                   <p className="text-sm font-extrabold text-black">
@@ -1618,8 +1720,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                           <span className="font-mono font-bold text-black bg-white px-2.5 py-1 rounded-lg border border-neutral-300">
                             Login ID: {staff.loginId}
                           </span>
-                          <span className="font-mono font-bold text-black bg-white px-2.5 py-1 rounded-lg border border-neutral-300">
-                            Password: {staff.password}
+                          <span className="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 inline-flex items-center gap-1">
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>Password securely hashed</span>
                           </span>
                         </div>
                         <span className="text-[11px] font-semibold text-black block">
@@ -1628,14 +1731,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStaff(staff.id)}
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-neutral-300 hover:border-[#DC2626] bg-white hover:bg-red-50 text-black text-xs font-extrabold inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
-                        <span>Remove ID</span>
-                      </button>
+                      {currentUser.isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStaff(staff.id)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-neutral-300 hover:border-[#DC2626] bg-white hover:bg-red-50 text-black text-xs font-extrabold inline-flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                          <span>Remove ID</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1964,12 +2069,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                         const lat = loc?.latitude ?? loc?.lat;
                         const lng = loc?.longitude ?? loc?.lng;
                         const readableAddr = loc?.address || booking.address;
-                        const mapUrl =
+                        const mapUrl = getSafeGoogleMapsUrl(
                           loc?.mapsLink ||
-                          getGoogleMapsLocationUrl(lat, lng) ||
-                          (readableAddr
-                            ? `https://www.google.com/maps?q=${encodeURIComponent(readableAddr)}`
-                            : '');
+                            getGoogleMapsLocationUrl(lat, lng) ||
+                            (readableAddr
+                              ? `https://www.google.com/maps?q=${encodeURIComponent(readableAddr)}`
+                              : '')
+                        );
 
                         return (
                           <div className="mt-2 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
@@ -2437,11 +2543,19 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
           aria-label="Tax Invoice"
         >
           <div className="bg-white w-full max-w-3xl rounded-3xl border-2 border-[#DC2626] p-4 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <TaxInvoiceView
-              booking={invoiceModalBooking}
-              compactModal
-              onClose={() => setInvoiceModalBooking(null)}
-            />
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-xs font-extrabold text-neutral-600">
+                  Loading Tax Invoice...
+                </div>
+              }
+            >
+              <TaxInvoiceView
+                booking={invoiceModalBooking}
+                compactModal
+                onClose={() => setInvoiceModalBooking(null)}
+              />
+            </React.Suspense>
           </div>
         </div>
       )}

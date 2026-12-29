@@ -25,6 +25,12 @@ export const VISUAL_ASSETS = {
   cruiserPackage: cruiserSportsImg,
 };
 
+/**
+ * External direct download link for the Android APK (e.g., GitHub Releases or Google Drive).
+ * Keeping the APK outside public/ keeps the repository lightweight for GitHub Pages.
+ */
+export const APK_DOWNLOAD_URL = '';
+
 export const BUSINESS_CONFIG = {
   appName: 'SCA SERVICE',
   name: 'SAHAJ CAPITAL AUTOMOBILE',
@@ -38,11 +44,6 @@ export const BUSINESS_CONFIG = {
     'Hello SAHAJ CAPITAL AUTOMOBILE, I would like to book a service for my vehicle.',
   email: 'sahajcapitalautomobile@zohomail.in',
   supportEmail: 'sahajcapitalautomobile@zohomail.in',
-  adminAuth: {
-    adminId: 'sahajcapitalautomobile@zohomail.in',
-    alternateId: 'admin',
-    password: 'sca@2026',
-  },
   address: {
     line1: 'Corporate Office: 6-Floor, 605, TOWER C, Gardenia Square',
     line2: 'Crossings Republik, Ghaziabad',
@@ -191,7 +192,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: '360° expert check for accurate issue identification',
     duration: '360° Check',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'SearchCheck',
+    iconName: 'ScanSearch',
     recommendedPackageId: 'basic-bike-service',
   },
   {
@@ -201,7 +202,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: 'We verify stock to minimize any delays',
     duration: 'Zero Delay',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'ClipboardCheck',
+    iconName: 'PackageCheck',
     recommendedPackageId: 'basic-bike-service',
   },
   {
@@ -211,7 +212,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: 'Genuine OEM parts – 100% perfect quality & fit',
     duration: '100% Genuine',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'Cog',
+    iconName: 'ShieldCheck',
     recommendedPackageId: 'classic-bike-service',
   },
   {
@@ -221,7 +222,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: 'Full breakdown upfront – no hidden fees',
     duration: 'Upfront Quote',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'Receipt',
+    iconName: 'ReceiptIndianRupee',
     recommendedPackageId: 'basic-bike-service',
   },
   {
@@ -231,7 +232,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: 'Work starts only after your OK',
     duration: '100% Control',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'ThumbsUp',
+    iconName: 'ClipboardCheck',
     recommendedPackageId: 'basic-bike-service',
   },
   {
@@ -251,7 +252,7 @@ export const HOME_SERVICES: ServiceItem[] = [
     shortDesc: 'Bike returned clean and ready to ride',
     duration: 'Ready to Ride',
     startingPrice: PACKAGE_PRICES['basic-bike-service'],
-    iconName: 'Bike',
+    iconName: 'KeyRound',
     recommendedPackageId: 'basic-bike-service',
   },
 ];
@@ -689,7 +690,6 @@ export interface StaffAccount {
   id: string;
   name: string;
   loginId: string;
-  password: string;
   role: string;
   createdAt: string;
 }

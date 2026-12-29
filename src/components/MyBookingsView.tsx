@@ -31,7 +31,9 @@ import { CallIcon } from './CallIcon';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { CustomerLoginIcon } from './CustomerLoginIcon';
 import { CustomerAuthModal } from './CustomerAuthModal';
-import { TaxInvoiceView } from './TaxInvoiceView';
+const TaxInvoiceView = React.lazy(() =>
+  import('./TaxInvoiceView').then((m) => ({ default: m.TaxInvoiceView }))
+);
 import {
   loadRazorpayScript,
   getGoogleMapsLocationUrl,
@@ -881,19 +883,27 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             >
               <X className="w-4 h-4 text-black" />
             </button>
-            <TaxInvoiceView
-              booking={invoiceBooking}
-              compactModal
-              onBackToHome={
-                onBackToHome
-                  ? () => {
-                      setInvoiceBooking(null);
-                      onBackToHome();
-                    }
-                  : undefined
+            <React.Suspense
+              fallback={
+                <div className="p-10 bg-white rounded-3xl text-center text-xs font-extrabold text-neutral-600">
+                  Loading Tax Invoice...
+                </div>
               }
-              onClose={() => setInvoiceBooking(null)}
-            />
+            >
+              <TaxInvoiceView
+                booking={invoiceBooking}
+                compactModal
+                onBackToHome={
+                  onBackToHome
+                    ? () => {
+                        setInvoiceBooking(null);
+                        onBackToHome();
+                      }
+                    : undefined
+                }
+                onClose={() => setInvoiceBooking(null)}
+              />
+            </React.Suspense>
           </div>
         </div>
       )}

@@ -13,6 +13,7 @@ import {
   PlusSquare,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { APK_DOWNLOAD_URL } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
 
 interface PWAInstallModalProps {
@@ -205,24 +206,34 @@ export const PWAInstallModal: React.FC<PWAInstallModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Direct Android APK Download Link */}
+          {/* 3. Direct Android APK Download Link (Externally Hosted) */}
           <div className="p-4 rounded-2xl bg-neutral-50 border border-neutral-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <span className="text-xs font-extrabold text-black block">
                 Direct Android Package APK File
               </span>
               <span className="text-[11px] font-semibold text-black">
-                Download SCA-SERVICE.apk directly in Chrome browser
+                {APK_DOWNLOAD_URL
+                  ? 'Download the latest SCA SERVICE APK externally in Chrome browser'
+                  : 'External APK link coming soon — use Install App above for instant setup'}
               </span>
             </div>
-            <a
-              href={`${import.meta.env.BASE_URL}SCA-SERVICE.apk`}
-              download="SCA-SERVICE.apk"
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-red-50 border-2 border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-            >
-              <Download className="w-4 h-4 text-[#DC2626]" />
-              <span>Download APK</span>
-            </a>
+            {APK_DOWNLOAD_URL ? (
+              <a
+                href={APK_DOWNLOAD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-red-50 border-2 border-[#DC2626] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Download className="w-4 h-4 text-[#DC2626]" />
+                <span>Download APK</span>
+              </a>
+            ) : (
+              <span className="min-h-[40px] px-4 py-2 rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-600 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0">
+                <Smartphone className="w-4 h-4" />
+                <span>Install via Browser</span>
+              </span>
+            )}
           </div>
 
           {/* 4. Step-by-Step Chrome Installation Guide */}

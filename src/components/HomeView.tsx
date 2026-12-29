@@ -1,14 +1,26 @@
 import React from 'react';
 import {
   CalendarPlus,
+  CalendarCheck,
+  ScanSearch,
+  PackageCheck,
+  ShieldCheck,
+  ReceiptIndianRupee,
+  ClipboardCheck,
+  Video,
+  KeyRound,
   ChevronRight,
   Wrench,
   Droplets,
   Disc,
   Zap,
   CircleDot,
-  Video,
   Bike,
+  Users,
+  CheckCircle2,
+  ThumbsUp,
+  Star,
+  Award,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -18,9 +30,6 @@ import {
 } from '../config/siteConfig';
 import { BrandLogo } from './BrandLogo';
 import { CallIcon } from './CallIcon';
-import { HappyCustomerGearIcon } from './HappyCustomerGearIcon';
-import { CustomerRatingThumbIcon } from './CustomerRatingThumbIcon';
-import { ExperienceBadgeIcon } from './ExperienceBadgeIcon';
 
 interface HomeViewProps {
   onNavigateTab: (tab: 'home' | 'book' | 'packages' | 'contact') => void;
@@ -31,8 +40,27 @@ interface HomeViewProps {
 }
 
 const renderServiceIcon = (iconName: string) => {
-  const props = { className: 'w-5 h-5 text-black' };
+  const props = {
+    className:
+      'w-5 h-5 text-white transition-transform duration-300 ease-in-out group-hover:scale-110 group-active:scale-110',
+  };
   switch (iconName) {
+    case 'CalendarCheck':
+      return <CalendarCheck {...props} />;
+    case 'ScanSearch':
+      return <ScanSearch {...props} />;
+    case 'PackageCheck':
+      return <PackageCheck {...props} />;
+    case 'ShieldCheck':
+      return <ShieldCheck {...props} />;
+    case 'ReceiptIndianRupee':
+      return <ReceiptIndianRupee {...props} />;
+    case 'ClipboardCheck':
+      return <ClipboardCheck {...props} />;
+    case 'Video':
+      return <Video {...props} />;
+    case 'KeyRound':
+      return <KeyRound {...props} />;
     case 'Droplets':
       return <Droplets {...props} />;
     case 'Disc':
@@ -41,8 +69,6 @@ const renderServiceIcon = (iconName: string) => {
       return <Zap {...props} />;
     case 'CircleDot':
       return <CircleDot {...props} />;
-    case 'Video':
-      return <Video {...props} />;
     case 'Bike':
       return <Bike {...props} />;
     default:
@@ -56,11 +82,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onApplySpecialOffer,
 }) => {
   return (
-    <div className="py-5 sm:py-8 space-y-10 pb-12 text-black">
+    <div className="py-6 sm:py-10 space-y-8 sm:space-y-12 pb-8 text-black w-full">
       {/* =========================================================================
           HERO BANNER SECTION
       ========================================================================= */}
-      <section aria-labelledby="hero-heading" className="space-y-3 sm:space-y-4">
+      <section aria-labelledby="hero-heading" className="w-full space-y-3 sm:space-y-4">
         <h1 id="hero-heading" className="sr-only">
           SAHAJ CAPITAL AUTOMOBILE - Doorstep Bike Service in Ghaziabad &amp; Noida
         </h1>
@@ -69,7 +95,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           type="button"
           onClick={() => onNavigateTab('book')}
           aria-label="Book Doorstep Bike Service"
-          className="block w-full overflow-hidden rounded-3xl border-2 border-[#DC2626] bg-neutral-950 shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:ring-offset-2"
+          className="block w-full p-0 border-0 overflow-hidden rounded-xl sm:rounded-2xl shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:ring-offset-2"
         >
           <img
             src={`${import.meta.env.BASE_URL}hero-banner.webp`}
@@ -79,35 +105,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
             loading="eager"
             fetchPriority="high"
             decoding="async"
-            className="w-full h-auto max-h-[520px] md:max-h-[600px] object-cover object-center block"
+            className="w-full h-auto object-cover object-center rounded-xl sm:rounded-2xl block"
           />
         </button>
 
         {/* Quick Action Buttons Below Banner (No Overlay on Image) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <button
             type="button"
             onClick={() => onNavigateTab('book')}
-            className="min-h-[48px] px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white border border-red-800 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+            className="w-full min-h-[44px] sm:min-h-[48px] px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white border border-red-800 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
           >
-            <CalendarPlus className="w-5 h-5 text-white" />
+            <CalendarPlus className="w-5 h-5 text-white shrink-0" />
             <span>Book a Service</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigateTab('packages')}
-            className="min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-neutral-400 hover:border-[#DC2626] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="w-full min-h-[44px] sm:min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-neutral-400 hover:border-[#DC2626] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Wrench className="w-4 h-4 text-[#DC2626]" />
+            <Wrench className="w-4 h-4 text-[#DC2626] shrink-0" />
             <span>View Packages</span>
           </button>
 
           <a
             href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
-            className="min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-black font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            className="w-full min-h-[44px] sm:min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-red-50 text-black border-2 border-black font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
-            <CallIcon className="w-4 h-4" />
+            <CallIcon className="w-4 h-4 shrink-0" />
             <span>Call Now</span>
           </a>
         </div>
@@ -124,13 +150,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {BUSINESS_CONFIG.highlights.map((item) => (
             <div
               key={item.id}
-              className="bg-white rounded-2xl p-5 sm:p-6 border border-neutral-300 flex items-start gap-4"
+              className="bg-white rounded-2xl p-5 sm:p-6 border border-neutral-300 flex items-start gap-4 h-full"
             >
               {item.id === 'mechanics' ? (
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-red-200 flex items-center justify-center shrink-0 overflow-hidden p-1 shadow-xs">
                   <img
                     src={`${import.meta.env.BASE_URL}expert-mechanic.svg`}
                     alt="Expert Mechanics - Service High Quality"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -139,6 +167,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <img
                     src={`${import.meta.env.BASE_URL}warranty-stamp.svg`}
                     alt="10 Days Service Warranty Stamp"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -147,6 +177,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <img
                     src={`${import.meta.env.BASE_URL}customer-support.svg`}
                     alt="Best Customer Support - 5 Star Service"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -184,43 +216,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <BrandLogo variant="compact" />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 pt-6">
           {BUSINESS_CONFIG.stats.map((stat) => (
             <div
               key={stat.label}
-              className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-red-50/60 border border-red-200"
+              className="group flex flex-col items-center text-center p-5 sm:p-6 rounded-2xl bg-neutral-50/80 border border-neutral-200 hover:border-[#DC2626] transition-colors h-full"
             >
-              <div className="flex flex-col justify-between">
-                <span className="text-2xl sm:text-3xl font-extrabold text-black tabular-nums tracking-tight">
-                  {stat.value}
-                </span>
-                <div className="mt-1">
-                  <span className="text-sm sm:text-base font-extrabold text-black block">
-                    {stat.label}
-                  </span>
-                  <span className="text-xs font-medium text-black mt-0.5 block">
-                    {stat.context}
-                  </span>
-                </div>
-              </div>
-
+              {/* Smooth Infinite Pure-CSS Animated Stat Icon Centered Above Stat */}
               {stat.label === 'Happy Customers' && (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-red-200 flex items-center justify-center shrink-0 p-1.5 shadow-xs">
-                  <HappyCustomerGearIcon className="w-full h-full" />
+                <div className="relative mb-3 flex items-center justify-center animate-icon-float">
+                  <div className="w-14 h-14 rounded-2xl bg-blue-50 border-2 border-blue-200 flex items-center justify-center shadow-xs transition-transform duration-300 ease-in-out group-hover:scale-105 group-active:scale-105">
+                    <Users className="w-7 h-7 text-blue-700" />
+                  </div>
+                  <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-amber-400 border-2 border-white flex items-center justify-center shadow-xs">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-amber-950" />
+                  </div>
                 </div>
               )}
 
               {stat.label === 'Customer Rating' && (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-red-200 flex items-center justify-center shrink-0 p-1.5 shadow-xs">
-                  <CustomerRatingThumbIcon className="w-full h-full" />
+                <div className="mb-3 flex flex-col items-center gap-1.5">
+                  <div className="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-300 flex items-center justify-center animate-icon-glow transition-transform duration-300 ease-in-out group-hover:scale-105 group-active:scale-105">
+                    <ThumbsUp className="w-7 h-7 text-amber-600" />
+                  </div>
+                  <div className="flex items-center gap-0.5" aria-label="5 stars">
+                    {[0, 1, 2, 3, 4].map((starIdx) => (
+                      <Star
+                        key={starIdx}
+                        style={{ animationDelay: `${starIdx * 0.18}s` }}
+                        className="w-3.5 h-3.5 text-amber-500 fill-amber-400 animate-star-twinkle"
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
 
               {stat.label === 'Of Experience' && (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-red-200 flex items-center justify-center shrink-0 p-1.5 shadow-xs">
-                  <ExperienceBadgeIcon className="w-full h-full" />
+                <div className="relative mb-3 flex items-center justify-center animate-badge-scale">
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100 border-2 border-amber-400 flex items-center justify-center shadow-xs animate-badge-shine transition-transform duration-300 ease-in-out group-hover:scale-105 group-active:scale-105">
+                    <Award className="w-7 h-7 text-amber-700 relative z-10" />
+                  </div>
+                  <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-amber-600 border-2 border-white flex items-center justify-center shadow-xs z-20">
+                    <ShieldCheck className="w-3.5 h-3.5 text-white" />
+                  </div>
                 </div>
               )}
+
+              <span className="text-2xl sm:text-3xl font-extrabold text-black tabular-nums tracking-tight">
+                {stat.value}
+              </span>
+              <span className="text-sm sm:text-base font-extrabold text-black mt-1">
+                {stat.label}
+              </span>
+              <span className="text-xs font-medium text-neutral-600 mt-0.5">
+                {stat.context}
+              </span>
             </div>
           ))}
         </div>
@@ -248,7 +298,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
           {HOME_SERVICES.map((service, index) => (
             <div
               key={service.id}
@@ -271,7 +321,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#DC2626] border border-red-700 flex items-center justify-center shrink-0 shadow-xs">
+                  <div
+                    style={{ animationDelay: `${index * 0.28}s` }}
+                    className="w-11 h-11 rounded-xl bg-[#DC2626] group-hover:bg-red-500 group-active:bg-red-500 border border-red-700 group-hover:border-red-400 flex items-center justify-center shrink-0 shadow-xs transition-all duration-300 ease-in-out group-hover:scale-105 group-active:scale-105 animate-service-idle"
+                  >
                     {renderServiceIcon(service.iconName)}
                   </div>
                   <span className="text-xs font-mono font-extrabold text-black/60 tabular-nums">
@@ -318,21 +371,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0 w-full md:w-auto">
           <button
             type="button"
             onClick={() => onNavigateTab('book')}
-            className="min-h-[48px] px-6 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-[48px] px-6 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm whitespace-nowrap"
           >
-            <CalendarPlus className="w-4 h-4 text-white" />
+            <CalendarPlus className="w-4 h-4 text-white shrink-0" />
             <span>Book Doorstep Slot</span>
           </button>
 
           <a
             href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
-            className="min-h-[48px] px-5 py-3 rounded-xl bg-black hover:bg-neutral-800 text-white border border-neutral-800 font-extrabold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-[48px] px-5 py-3 rounded-xl bg-black hover:bg-neutral-800 text-white border border-neutral-800 font-extrabold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap"
           >
-            <CallIcon className="w-4 h-4" />
+            <CallIcon className="w-4 h-4 shrink-0" />
             <span>Call Now</span>
           </a>
         </div>

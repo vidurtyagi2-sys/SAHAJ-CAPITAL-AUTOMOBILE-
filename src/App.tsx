@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   Home,
   CalendarPlus,
@@ -52,11 +52,33 @@ import { BookingView } from './components/BookingView';
 import { PackagesView } from './components/PackagesView';
 import { ContactView } from './components/ContactView';
 import { ServiceChecklistModal } from './components/ServiceChecklistModal';
-import { AdminPortalView } from './components/AdminPortalView';
-import { MyBookingsView } from './components/MyBookingsView';
-import { LegalModal, LegalModalType } from './components/LegalModals';
+import type { LegalModalType } from './components/LegalModals';
 import { playNotificationChime } from './components/AdminPushNotificationSystem';
 import { CustomerAuthModal } from './components/CustomerAuthModal';
+import { getSafeExternalUrl } from './utils/safeUrl';
+
+const AdminPortalView = lazy(() =>
+  import('./components/AdminPortalView').then((m) => ({
+    default: m.AdminPortalView,
+  }))
+);
+const MyBookingsView = lazy(() =>
+  import('./components/MyBookingsView').then((m) => ({
+    default: m.MyBookingsView,
+  }))
+);
+const LegalModal = lazy(() =>
+  import('./components/LegalModals').then((m) => ({
+    default: m.LegalModal,
+  }))
+);
+
+const LazyViewFallback = () => (
+  <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+    <div className="w-8 h-8 rounded-full border-3 border-red-200 border-t-[#DC2626] animate-spin" />
+    <span className="text-xs font-extrabold text-neutral-600">Loading...</span>
+  </div>
+);
 import { api } from './config/api';
 import {
   getLastConfirmedBooking,
@@ -671,25 +693,24 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-neutral-100/60 text-black">
-      {/* Centered App Canvas Container with crisp subtle side borders on large viewports and full-bleed on mobile */}
-      <div className="min-h-screen flex flex-col bg-neutral-50 text-black max-w-7xl mx-auto w-full shadow-xs border-x border-neutral-200">
-        {/* TOP HEADER (3-Zone Contract: Brand Logo/Name — Desktop Nav Links — Right Profile/Action) */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b-2 border-[#DC2626] px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-neutral-50 text-black">
+      {/* TOP HEADER (Full-bleed background, centered single-row content) */}
+      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b-2 border-[#DC2626]">
+        <div className="w-full max-w-7xl mx-auto h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 min-w-0">
           {/* Zone 1: SAHAJ CAPITAL AUTOMOBILE Official Logo */}
           <button
             type="button"
             onClick={() => handleNavigateTab('home')}
-            className="flex items-center text-left cursor-pointer focus:outline-none group"
+            className="flex items-center text-left cursor-pointer focus:outline-none group shrink-0"
           >
             <BrandLogo variant="compact" />
           </button>
 
-        {/* Zone 2: Clean Desktop Navigation Links (Home, Book Now, Services / Packages, Contact) */}
-        <nav
-          aria-label="Primary Navigation"
-          className="hidden md:flex items-center gap-7 text-sm font-extrabold text-black"
-        >
+          {/* Zone 2: Clean Desktop Navigation Links */}
+          <nav
+            aria-label="Primary Navigation"
+            className="hidden md:flex items-center gap-4 lg:gap-7 text-xs lg:text-sm font-extrabold text-black shrink-0"
+          >
           <button
             type="button"
             onClick={() => handleNavigateTab('home')}
@@ -748,14 +769,15 @@ export default function App() {
         </nav>
 
         {/* Zone 3: Right Primary Action & Profile/Menu Icon */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => handleNavigateTab('book')}
-            className="inline-flex min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-black font-extrabold text-xs items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            className="inline-flex min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-white font-extrabold text-xs items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
           >
-            <CalendarPlus className="w-3.5 h-3.5 text-black" />
-            <span>Book Service</span>
+            <CalendarPlus className="w-3.5 h-3.5 shrink-0 text-white" />
+            <span className="hidden sm:inline">Book Service</span>
+            <span className="sm:hidden">Book</span>
           </button>
 
           <button
@@ -773,7 +795,7 @@ export default function App() {
                 ? `Logged in as ${customerAccount.name}`
                 : 'Customer Login'
             }
-            className={`min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer relative ${
+            className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer relative shrink-0 ${
               customerAccount
                 ? 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
                 : 'border-[#DC2626] bg-red-50 hover:bg-red-100 text-black'
@@ -792,11 +814,12 @@ export default function App() {
             type="button"
             onClick={() => setIsMenuOpen(true)}
             aria-label="Open menu"
-            className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <Menu className="w-5 h-5 text-black" />
             <span className="sr-only">Navigation Menu</span>
           </button>
+        </div>
         </div>
       </header>
 
@@ -1004,7 +1027,7 @@ export default function App() {
       )}
 
       {/* MAIN CONTENT CONTAINER */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 md:pb-12">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-24 md:pb-12">
         {activeTab === 'home' && recoveredBooking && (
           <div className="mt-4 p-3.5 rounded-2xl bg-green-50 border-2 border-green-500 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="text-xs font-bold text-green-900">
@@ -1069,15 +1092,17 @@ export default function App() {
         )}
 
         {activeTab === 'track' && (
-          <MyBookingsView
-            customerAccount={customerAccount}
-            onCustomerLogin={handleCustomerLogin}
-            onCustomerLogout={handleCustomerLogout}
-            initialTrackBookingId={initialTrackId}
-            initialTrackPhone={initialTrackPhone}
-            onBookNew={() => handleNavigateTab('book')}
-            onBackToHome={() => handleNavigateTab('home')}
-          />
+          <Suspense fallback={<LazyViewFallback />}>
+            <MyBookingsView
+              customerAccount={customerAccount}
+              onCustomerLogin={handleCustomerLogin}
+              onCustomerLogout={handleCustomerLogout}
+              initialTrackBookingId={initialTrackId}
+              initialTrackPhone={initialTrackPhone}
+              onBookNew={() => handleNavigateTab('book')}
+              onBackToHome={() => handleNavigateTab('home')}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'packages' && (
@@ -1092,37 +1117,39 @@ export default function App() {
         )}
 
         {activeTab === 'admin-login' && (
-          <AdminPortalView
-            bookings={bookings}
-            onUpdateBookingStatus={handleUpdateBookingStatus}
-            onUpdateBooking={handleUpdateBooking}
-            onDeleteBooking={handleDeleteBooking}
-            onRestoreBooking={handleRestoreBooking}
-            onPermanentlyDeleteBooking={handlePermanentlyDeleteBooking}
-            onExitAdmin={() => handleNavigateTab('home')}
-            socialLinks={socialLinks}
-            onUpdateSocialLinks={handleUpdateSocialLinks}
-            mechanics={mechanics}
-            onAddMechanic={handleAddMechanic}
-            onDeleteMechanic={handleDeleteMechanic}
-            onAssignMechanic={handleAssignMechanic}
-            onAssignMechanicDetails={handleAssignMechanicDetails}
-            notifications={pushNotifications}
-            onMarkNotificationAsRead={handleMarkNotificationAsRead}
-            onMarkAllNotificationsAsRead={handleMarkAllNotificationsAsRead}
-            onClearAllNotifications={handleClearAllNotifications}
-            isPushingActive={isPushingActive}
-            latestActiveAlert={latestActiveAlert}
-            onDismissToast={() => setLatestActiveAlert(null)}
-            onRefreshData={handleRefreshLiveBookings}
-            isRefreshing={isRefreshing}
-          />
+          <Suspense fallback={<LazyViewFallback />}>
+            <AdminPortalView
+              bookings={bookings}
+              onUpdateBookingStatus={handleUpdateBookingStatus}
+              onUpdateBooking={handleUpdateBooking}
+              onDeleteBooking={handleDeleteBooking}
+              onRestoreBooking={handleRestoreBooking}
+              onPermanentlyDeleteBooking={handlePermanentlyDeleteBooking}
+              onExitAdmin={() => handleNavigateTab('home')}
+              socialLinks={socialLinks}
+              onUpdateSocialLinks={handleUpdateSocialLinks}
+              mechanics={mechanics}
+              onAddMechanic={handleAddMechanic}
+              onDeleteMechanic={handleDeleteMechanic}
+              onAssignMechanic={handleAssignMechanic}
+              onAssignMechanicDetails={handleAssignMechanicDetails}
+              notifications={pushNotifications}
+              onMarkNotificationAsRead={handleMarkNotificationAsRead}
+              onMarkAllNotificationsAsRead={handleMarkAllNotificationsAsRead}
+              onClearAllNotifications={handleClearAllNotifications}
+              isPushingActive={isPushingActive}
+              latestActiveAlert={latestActiveAlert}
+              onDismissToast={() => setLatestActiveAlert(null)}
+              onRefreshData={handleRefreshLiveBookings}
+              isRefreshing={isRefreshing}
+            />
+          </Suspense>
         )}
       </main>
 
       {/* WELL-ORGANIZED PROFESSIONAL FOOTER */}
-      <footer className="bg-white border-t-2 border-[#DC2626] pb-24 md:pb-10 pt-8 sm:pt-10 px-4 sm:px-6 lg:px-8 text-black">
-        <div className="max-w-6xl mx-auto space-y-8">
+      <footer className="w-full bg-white border-t-2 border-[#DC2626] pb-24 md:pb-10 pt-8 sm:pt-10 text-black">
+        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           {/* Top 3-Column Structured Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-6 lg:gap-8 pb-8 border-b border-neutral-200">
             {/* Section 1: Brand Identity & Corporate Office Address (5 cols) */}
@@ -1288,7 +1315,7 @@ export default function App() {
             {/* 3 Social Links in a clean uniform 3-col grid */}
             <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
               <a
-                href={socialLinks.facebook || 'https://www.facebook.com/'}
+                href={getSafeExternalUrl(socialLinks.facebook, 'https://www.facebook.com/')}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Follow us on Facebook"
@@ -1299,7 +1326,7 @@ export default function App() {
               </a>
 
               <a
-                href={socialLinks.instagram || 'https://www.instagram.com/'}
+                href={getSafeExternalUrl(socialLinks.instagram, 'https://www.instagram.com/')}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Follow us on Instagram"
@@ -1310,7 +1337,7 @@ export default function App() {
               </a>
 
               <a
-                href={socialLinks.youtube || 'https://www.youtube.com/'}
+                href={getSafeExternalUrl(socialLinks.youtube, 'https://www.youtube.com/')}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Subscribe on YouTube"
@@ -1463,10 +1490,14 @@ export default function App() {
       </aside>
 
       {/* LEGAL MODALS (Privacy Policy & Terms and Conditions) */}
-      <LegalModal
-        type={legalModalType}
-        onClose={() => setLegalModalType(null)}
-      />
+      {legalModalType && (
+        <Suspense fallback={null}>
+          <LegalModal
+            type={legalModalType}
+            onClose={() => setLegalModalType(null)}
+          />
+        </Suspense>
+      )}
 
       {/* CLEAN CUSTOMER LOGIN MODAL (Opened from Header Profile Icon) */}
       <CustomerAuthModal
@@ -1474,7 +1505,6 @@ export default function App() {
         onClose={() => setShowHeaderAuthModal(false)}
         onAuthSuccess={handleCustomerLogin}
       />
-      </div>
     </div>
   );
 }

@@ -2,18 +2,46 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import Razorpay from 'razorpay';
 import nodemailer from 'nodemailer';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 10000;
 const DEFAULT_ADMIN_EMAIL = 'sahajcapitalautomobile@zohomail.in';
 
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
 const ALLOWED_ORIGINS = new Set([
   'https://service-booking.sahajcapitalautomobile.com',
+  'https://sahajcapitalautomobile.com',
+  'https://www.sahajcapitalautomobile.com',
   'https://vidurtyagi2-sys.github.io',
   'http://localhost:5173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000',
 ]);
+
+// Security response headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  if (req.secure || forwardedProto === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 app.use(
   cors({
@@ -24,18 +52,305 @@ app.use(
       }
       return callback(new Error(`Origin not allowed by CORS: ${origin}`));
     },
-    methods: ['GET', 'POST', 'OPTIONS'],
+    methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
 
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '64kb' }));
+
+// Lightweight in-memory sliding-window rate limiter (zero extra dependencies)
+const rateLimitBuckets = new Map();
+
+function createRateLimiter({ windowMs, max, label }) {
+  return (req, res, next) => {
+    const clientKey = `${label}:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
+    const now = Date.now();
+    const entry = rateLimitBuckets.get(clientKey);
+
+    if (!entry || now >= entry.resetAt) {
+      rateLimitBuckets.set(clientKey, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+
+    if (entry.count >= max) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        success: false,
+        error: 'Too many requests. Please wait a few minutes and try again.',
+      });
+    }
+
+    entry.count += 1;
+    return next();
+  };
+}
+
+// Periodically prune expired rate limit entries to prevent memory growth
+const rateCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of rateLimitBuckets.entries()) {
+    if (now >= entry.resetAt) {
+      rateLimitBuckets.delete(key);
+    }
+  }
+}, 5 * 60 * 1000);
+if (typeof rateCleanupTimer.unref === 'function') {
+  rateCleanupTimer.unref();
+}
+
+const createOrderLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 15,
+  label: 'create-order',
+});
+const payLaterLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 8,
+  label: 'pay-later',
+});
+const verifyPaymentLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  label: 'verify-payment',
+});
+const adminLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  label: 'admin-login',
+});
+
+// ============================================================================
+// Admin & Staff Auth (Server-side verification + scrypt hashing + signed tokens)
+// ============================================================================
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+if (!process.env.ADMIN_SESSION_SECRET) {
+  console.warn(
+    '[Admin Auth] ADMIN_SESSION_SECRET is not set. Using an ephemeral in-memory signing key; admin sessions will reset on restart.'
+  );
+}
+const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
+const revokedSessionJtis = new Map(); // jti -> expEpochSec
+
+const sessionCleanupTimer = setInterval(() => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [jti, exp] of revokedSessionJtis.entries()) {
+    if (exp <= nowSec) revokedSessionJtis.delete(jti);
+  }
+}, 15 * 60 * 1000);
+if (typeof sessionCleanupTimer.unref === 'function') {
+  sessionCleanupTimer.unref();
+}
+
+function getSessionSecret() {
+  const envSecret = String(process.env.ADMIN_SESSION_SECRET || '').trim();
+  return envSecret || EPHEMERAL_SESSION_SECRET;
+}
+
+function hashPasswordScrypt(plainPassword) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plainPassword), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPasswordScrypt(plainPassword, storedHash) {
+  if (typeof storedHash !== 'string' || !storedHash.startsWith('scrypt$')) return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex || !/^[a-f0-9]+$/i.test(expectedHex)) return false;
+  try {
+    const derived = crypto.scryptSync(String(plainPassword), salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifySecretStringTimingSafe(provided, configured) {
+  const providedDigest = crypto.createHash('sha256').update(String(provided)).digest();
+  const configuredDigest = crypto.createHash('sha256').update(String(configured)).digest();
+  return crypto.timingSafeEqual(providedDigest, configuredDigest);
+}
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function base64UrlDecode(str) {
+  const normalized = String(str).replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(normalized + '='.repeat(padLen), 'base64').toString('utf8');
+}
+
+function issueAdminSessionToken(user) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + SESSION_TTL_SECONDS;
+  const payload = {
+    sub: String(user.loginId),
+    name: String(user.name),
+    role: String(user.role),
+    isOwner: Boolean(user.isOwner),
+    iat: nowSec,
+    exp,
+    jti: crypto.randomBytes(16).toString('hex'),
+  };
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const signature = base64UrlEncode(
+    crypto.createHmac('sha256', getSessionSecret()).update(encodedPayload).digest()
+  );
+  return { token: `${encodedPayload}.${signature}`, expiresAt: exp * 1000, payload };
+}
+
+function verifyAdminSessionToken(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, receivedSig] = parts;
+  if (!encodedPayload || !receivedSig) return null;
+
+  const expectedSig = base64UrlEncode(
+    crypto.createHmac('sha256', getSessionSecret()).update(encodedPayload).digest()
+  );
+  const recvBuf = Buffer.from(receivedSig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (recvBuf.length !== expBuf.length || !crypto.timingSafeEqual(recvBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(base64UrlDecode(encodedPayload));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload || typeof payload !== 'object' || !payload.sub || !payload.exp || !payload.jti) {
+      return null;
+    }
+    if (Number(payload.exp) <= nowSec) return null;
+    if (revokedSessionJtis.has(payload.jti)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req) {
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) return '';
+  return authHeader.slice(7).trim();
+}
+
+function requireAdminAuth(req, res, next) {
+  const token = extractBearerToken(req);
+  const payload = verifyAdminSessionToken(token);
+  if (!payload) {
+    return res.status(401).json({
+      success: false,
+      error: 'Session expired or unauthorized. Please sign in again.',
+    });
+  }
+  req.adminUser = {
+    name: payload.name,
+    loginId: payload.sub,
+    role: payload.role,
+    isOwner: Boolean(payload.isOwner),
+  };
+  req.adminTokenPayload = payload;
+  return next();
+}
+
+function requireOwner(req, res, next) {
+  if (!req.adminUser || !req.adminUser.isOwner) {
+    return res.status(403).json({
+      success: false,
+      error: 'Only the Owner account can manage staff logins.',
+    });
+  }
+  return next();
+}
+
+// Server-side hashed staff account store (outside public/, never returns passwordHash)
+const STAFF_STORE_PATH = process.env.STAFF_STORE_PATH
+  ? path.resolve(process.env.STAFF_STORE_PATH)
+  : path.join(__dirname, '.data', 'staff-accounts.json');
+
+function readStaffStore() {
+  try {
+    if (!fs.existsSync(STAFF_STORE_PATH)) return [];
+    const raw = fs.readFileSync(STAFF_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    console.error('[Staff Store] Read error:', err && err.message ? err.message : err);
+    return [];
+  }
+}
+
+function writeStaffStore(list) {
+  const dir = path.dirname(STAFF_STORE_PATH);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const tmpPath = `${STAFF_STORE_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(list, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpPath, STAFF_STORE_PATH);
+}
+
+function toPublicStaffAccount(record) {
+  return {
+    id: String(record.id || ''),
+    name: String(record.name || ''),
+    loginId: String(record.loginId || ''),
+    role: String(record.role || 'Service Manager / Staff'),
+    createdAt: String(record.createdAt || ''),
+  };
+}
+
+function getConfiguredOwnerIdentifiers() {
+  const primary = String(process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL)
+    .trim()
+    .toLowerCase();
+  const list = new Set([primary, 'admin', '9548984717', '09548984717']);
+  return { primary, list };
+}
 
 // Helpers
 function sanitizeText(value, maxLen = 250) {
   return String(value ?? '')
     .trim()
     .slice(0, maxLen);
+}
+
+// Strip CR/LF control characters to prevent email header injection
+function sanitizeHeaderText(value, maxLen = 160) {
+  return String(value ?? '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+// Only allow HTTPS Google Maps links in admin notification emails
+function sanitizeGoogleMapsUrl(rawUrl) {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    const isAllowed =
+      host === 'www.google.com' ||
+      host === 'google.com' ||
+      host === 'maps.google.com' ||
+      host === 'maps.app.goo.gl' ||
+      host === 'goo.gl';
+    return parsed.protocol === 'https:' && isAllowed ? parsed.toString().slice(0, 300) : '';
+  } catch {
+    return '';
+  }
 }
 
 function escapeHtml(value) {
@@ -62,6 +377,16 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email ?? '').trim());
 }
 
+const KNOWN_BASE_PRICES = new Set([1, 299, 399, 499, 599, 999]);
+const KNOWN_PACKAGE_CATALOG = {
+  'basic-bike-service': 299,
+  'classic-bike-service': 399,
+  'premium-bike-service': 499,
+  'royal-bike-service': 599,
+  'sports-bike-service': 999,
+  'test-booking-1rs': 1,
+};
+
 const GST_RATE = 18;
 
 function computeGst(basePrice) {
@@ -79,7 +404,7 @@ function fmtInr(val) {
 
 function sanitizeBookingRef(ref) {
   if (typeof ref === 'string' && /^SRV-[A-Z0-9-]+$/i.test(ref.trim())) {
-    return ref.trim();
+    return ref.trim().slice(0, 60);
   }
   return `SRV-${Date.now()}`;
 }
@@ -193,7 +518,7 @@ async function sendCustomerEmail(payload) {
     const info = await transporter.sendMail({
       from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
       to: customerEmail,
-      subject: `${isPaid ? 'PAID Invoice' : 'Booking Confirmed (Pay Later)'}: ${bookingRef} — SCA SERVICE`,
+      subject: sanitizeHeaderText(`${isPaid ? 'PAID Invoice' : 'Booking Confirmed (Pay Later)'}: ${bookingRef} — SCA SERVICE`, 180),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #DC2626; border-radius: 12px; overflow: hidden;">
           <div style="background: #DC2626; color: #FFFFFF; padding: 20px; text-align: center;">
@@ -271,7 +596,7 @@ async function sendAdminEmail(payload) {
     const info = await transporter.sendMail({
       from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
       to: adminEmail,
-      subject: `${isPaid ? 'NEW PAID BOOKING' : 'NEW PAY-LATER BOOKING'}: ${bookingRef} (${customerName})`,
+      subject: sanitizeHeaderText(`${isPaid ? 'NEW PAID BOOKING' : 'NEW PAY-LATER BOOKING'}: ${bookingRef} (${customerName})`, 180),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #111827; border-radius: 12px; overflow: hidden;">
           <div style="background: #111827; color: #FFFFFF; padding: 16px 20px;">
@@ -381,12 +706,199 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// ============================================================================
+// Admin & Staff Authentication Routes
+// ============================================================================
+app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
+  try {
+    const rawLoginId = sanitizeText(req.body?.loginId, 160);
+    const rawPassword = String(req.body?.password ?? '');
+    if (!rawLoginId || !rawPassword || rawPassword.length > 256) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter both Login ID and Password.',
+      });
+    }
+
+    const normalizedId = rawLoginId.toLowerCase();
+    const { primary: ownerEmail, list: ownerIds } = getConfiguredOwnerIdentifiers();
+    const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || '');
+
+    // 1. Check Owner credentials (env vars only — never hardcoded)
+    if (ownerIds.has(normalizedId)) {
+      if (!configuredAdminPassword) {
+        return res.status(503).json({
+          success: false,
+          error:
+            'Admin login is not configured on the server yet. Set ADMIN_PASSWORD in Render Environment Variables.',
+        });
+      }
+      if (verifySecretStringTimingSafe(rawPassword, configuredAdminPassword)) {
+        const user = {
+          name: 'Owner / Super Admin',
+          loginId: ownerEmail,
+          role: 'Owner',
+          isOwner: true,
+        };
+        const { token, expiresAt } = issueAdminSessionToken(user);
+        return res.status(200).json({ success: true, token, expiresAt, user });
+      }
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid Admin/Staff ID or Password. Please check your credentials and try again.',
+      });
+    }
+
+    // 2. Check server-stored scrypt-hashed Staff credentials
+    const staffList = readStaffStore();
+    const matchedStaff = staffList.find(
+      (s) => String(s.loginId || '').trim().toLowerCase() === normalizedId
+    );
+    if (matchedStaff && verifyPasswordScrypt(rawPassword, matchedStaff.passwordHash)) {
+      const user = {
+        name: String(matchedStaff.name),
+        loginId: String(matchedStaff.loginId),
+        role: String(matchedStaff.role || 'Service Manager / Staff'),
+        isOwner: false,
+      };
+      const { token, expiresAt } = issueAdminSessionToken(user);
+      return res.status(200).json({ success: true, token, expiresAt, user });
+    }
+
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid Admin/Staff ID or Password. Please check your credentials and try again.',
+    });
+  } catch (err) {
+    console.error('[Admin Auth] login error:', err && err.message ? err.message : err);
+    return res.status(500).json({
+      success: false,
+      error: 'Login service encountered an error. Please try again.',
+    });
+  }
+});
+
+app.get('/api/admin/session', requireAdminAuth, (req, res) => {
+  return res.status(200).json({
+    success: true,
+    user: req.adminUser,
+    expiresAt: Number(req.adminTokenPayload.exp) * 1000,
+  });
+});
+
+app.post('/api/admin/logout', requireAdminAuth, (req, res) => {
+  revokedSessionJtis.set(req.adminTokenPayload.jti, Number(req.adminTokenPayload.exp));
+  return res.status(200).json({ success: true });
+});
+
+app.get('/api/admin/staff', requireAdminAuth, (_req, res) => {
+  const staffList = readStaffStore().map(toPublicStaffAccount);
+  return res.status(200).json({ success: true, staffAccounts: staffList });
+});
+
+app.post('/api/admin/staff', requireAdminAuth, requireOwner, (req, res) => {
+  try {
+    const cleanName = sanitizeText(req.body?.name, 100);
+    const cleanId = sanitizeText(req.body?.loginId, 120);
+    const cleanPass = String(req.body?.password ?? '');
+    const allowedRoles = new Set([
+      'Service Manager / Staff',
+      'Workshop Supervisor',
+      'Senior Mechanic',
+      'Support Executive',
+    ]);
+    const requestedRole = sanitizeText(req.body?.role, 80);
+    const safeRole = allowedRoles.has(requestedRole)
+      ? requestedRole
+      : 'Service Manager / Staff';
+
+    if (!cleanName) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter the staff member name.',
+      });
+    }
+    if (!cleanId || cleanId.length < 3) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter a Staff Login ID / Username (at least 3 characters).',
+      });
+    }
+    if (!cleanPass || cleanPass.length < 6 || cleanPass.length > 256) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter a Staff Password (at least 6 characters).',
+      });
+    }
+
+    const { list: ownerIds } = getConfiguredOwnerIdentifiers();
+    const staffList = readStaffStore();
+    const lowerId = cleanId.toLowerCase();
+    const exists = staffList.some((s) => String(s.loginId || '').toLowerCase() === lowerId);
+
+    if (exists || ownerIds.has(lowerId)) {
+      return res.status(409).json({
+        success: false,
+        error: 'This Login ID already exists. Please choose a different Staff ID.',
+      });
+    }
+
+    const newRecord = {
+      id: `STF-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      name: cleanName,
+      loginId: cleanId,
+      passwordHash: hashPasswordScrypt(cleanPass),
+      role: safeRole,
+      createdAt: new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+    };
+
+    writeStaffStore([newRecord, ...staffList]);
+    return res.status(201).json({
+      success: true,
+      staff: toPublicStaffAccount(newRecord),
+    });
+  } catch (err) {
+    console.error('[Admin Auth] create staff error:', err && err.message ? err.message : err);
+    return res.status(500).json({
+      success: false,
+      error: 'Could not save staff account. Please try again.',
+    });
+  }
+});
+
+app.delete('/api/admin/staff/:id', requireAdminAuth, requireOwner, (req, res) => {
+  try {
+    const targetId = sanitizeText(req.params?.id, 120);
+    if (!targetId) {
+      return res.status(400).json({ success: false, error: 'Missing staff account ID.' });
+    }
+    const staffList = readStaffStore();
+    const updated = staffList.filter((s) => String(s.id) !== targetId);
+    if (updated.length === staffList.length) {
+      return res.status(404).json({ success: false, error: 'Staff account not found.' });
+    }
+    writeStaffStore(updated);
+    return res.status(200).json({ success: true });
+  } catch (err) {
+    console.error('[Admin Auth] delete staff error:', err && err.message ? err.message : err);
+    return res.status(500).json({
+      success: false,
+      error: 'Could not delete staff account. Please try again.',
+    });
+  }
+});
+
 // Create Razorpay order for doorstep bike servicing (server computes 18% GST extra)
-app.post('/api/service/create-order', async (req, res) => {
+app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
   try {
     const {
       baseAmount,
       amount,
+      packageId,
       existingBookingRef,
       currency = 'INR',
       customerName,
@@ -398,7 +910,20 @@ app.post('/api/service/create-order', async (req, res) => {
       slotTime,
     } = req.body || {};
 
-    const rawBase = Number(baseAmount ?? amount);
+    let rawBase = Number(baseAmount ?? amount);
+    if (
+      typeof packageId === 'string' &&
+      Object.prototype.hasOwnProperty.call(KNOWN_PACKAGE_CATALOG, packageId)
+    ) {
+      const catalogPrice = KNOWN_PACKAGE_CATALOG[packageId];
+      if (!Number.isFinite(rawBase) || Math.abs(rawBase - catalogPrice) > 0.01) {
+        console.warn(`[Security] Overriding tampered baseAmount (${rawBase}) with catalog price (${catalogPrice}) for ${packageId}`);
+      }
+      rawBase = catalogPrice;
+    } else if (Number.isFinite(rawBase) && !KNOWN_BASE_PRICES.has(Math.round(rawBase))) {
+      console.warn(`[Security] Non-catalog baseAmount received on create-order: ₹${rawBase}`);
+    }
+
     if (!Number.isFinite(rawBase) || rawBase < 1 || rawBase > 500000) {
       return res.status(400).json({
         success: false,
@@ -454,11 +979,12 @@ app.post('/api/service/create-order', async (req, res) => {
 });
 
 // Pay-Later / Book Now & Pay After Service endpoint (instant HTTP 200, non-blocking notifications)
-app.post('/api/service/book-pay-later', (req, res) => {
+app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
   try {
     const {
       baseAmount,
       packagePrice,
+      packageId,
       customerName,
       customerEmail,
       customerPhone,
@@ -471,7 +997,20 @@ app.post('/api/service/book-pay-later', (req, res) => {
       locationMapUrl,
     } = req.body || {};
 
-    const rawBase = Number(baseAmount ?? packagePrice);
+    let rawBase = Number(baseAmount ?? packagePrice);
+    if (
+      typeof packageId === 'string' &&
+      Object.prototype.hasOwnProperty.call(KNOWN_PACKAGE_CATALOG, packageId)
+    ) {
+      const catalogPrice = KNOWN_PACKAGE_CATALOG[packageId];
+      if (!Number.isFinite(rawBase) || Math.abs(rawBase - catalogPrice) > 0.01) {
+        console.warn(`[Security] Overriding tampered pay-later baseAmount (${rawBase}) with catalog price (${catalogPrice}) for ${packageId}`);
+      }
+      rawBase = catalogPrice;
+    } else if (Number.isFinite(rawBase) && !KNOWN_BASE_PRICES.has(Math.round(rawBase))) {
+      console.warn(`[Security] Non-catalog baseAmount received on book-pay-later: ₹${rawBase}`);
+    }
+
     if (!Number.isFinite(rawBase) || rawBase < 1 || rawBase > 500000) {
       return res.status(400).json({
         success: false,
@@ -523,7 +1062,7 @@ app.post('/api/service/book-pay-later', (req, res) => {
       slotDate: safeDate,
       slotTime: safeTime,
       address: safeAddress,
-      locationMapUrl: sanitizeText(locationMapUrl || '', 300),
+      locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
     return res.status(200).json({
@@ -549,7 +1088,7 @@ app.post('/api/service/book-pay-later', (req, res) => {
 });
 
 // Verify Razorpay signature and immediately respond HTTP 200 (non-blocking Email/SMS)
-app.post('/api/service/verify-and-notify', (req, res) => {
+app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
   try {
     const {
       razorpay_order_id,
@@ -570,11 +1109,18 @@ app.post('/api/service/verify-and-notify', (req, res) => {
       locationMapUrl,
     } = req.body || {};
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    if (
+      !razorpay_order_id ||
+      !razorpay_payment_id ||
+      !razorpay_signature ||
+      !/^order_[A-Za-z0-9]+$/.test(String(razorpay_order_id)) ||
+      !/^pay_[A-Za-z0-9]+$/.test(String(razorpay_payment_id)) ||
+      !/^[a-f0-9]{64}$/i.test(String(razorpay_signature))
+    ) {
       return res.status(400).json({
         success: false,
         verified: false,
-        error: 'Missing Razorpay payment verification parameters.',
+        error: 'Missing or invalid Razorpay payment verification parameters.',
       });
     }
 
@@ -653,7 +1199,7 @@ app.post('/api/service/verify-and-notify', (req, res) => {
       slotDate: safeDate,
       slotTime: safeTime,
       address: safeAddress,
-      locationMapUrl: sanitizeText(locationMapUrl || '', 300),
+      locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
     return res.status(200).json({
@@ -680,12 +1226,21 @@ app.post('/api/service/verify-and-notify', (req, res) => {
   }
 });
 
-// Handle CORS errors cleanly
-app.use((err, _req, res, next) => {
+// Return JSON 404 for unknown routes instead of default HTML error responses
+app.use((_req, res) => {
+  return res.status(404).json({ success: false, error: 'Route not found.' });
+});
+
+// Handle CORS, malformed JSON, and unexpected errors without leaking stack traces
+app.use((err, _req, res, _next) => {
   if (err && err.message && err.message.startsWith('Origin not allowed by CORS')) {
-    return res.status(403).json({ success: false, error: err.message });
+    return res.status(403).json({ success: false, error: 'Origin not allowed.' });
   }
-  return next(err);
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, error: 'Invalid JSON request body.' });
+  }
+  console.error('Unhandled server error:', err && err.message ? err.message : err);
+  return res.status(500).json({ success: false, error: 'Internal server error.' });
 });
 
 app.listen(PORT, '0.0.0.0', () => {

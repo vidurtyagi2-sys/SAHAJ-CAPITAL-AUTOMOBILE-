@@ -43,7 +43,7 @@ export const PackagesView: React.FC<PackagesViewProps> = ({
       : SERVICE_PACKAGES.filter((pkg) => pkg.id === selectedFilter);
 
   return (
-    <div className="py-5 sm:py-8 space-y-10 pb-12 text-black">
+    <div className="py-6 sm:py-10 space-y-8 sm:space-y-12 pb-8 text-black w-full">
       {/* Page Header */}
       <div className="bg-white rounded-3xl border border-neutral-300 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>
@@ -118,14 +118,14 @@ export const PackagesView: React.FC<PackagesViewProps> = ({
         </div>
 
         {/* Package Cards Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
           {filteredPackages.map((pkg, index) => {
             const isAgreed = !!agreedByPackageId[pkg.id];
 
             return (
               <article
                 key={pkg.id}
-                className="bg-white rounded-3xl border border-neutral-300 overflow-hidden flex flex-col justify-between transition-all hover:border-[#DC2626]"
+                className="bg-white rounded-3xl border border-neutral-300 overflow-hidden h-full flex flex-col justify-between transition-all hover:border-[#DC2626]"
               >
                 <div>
                   {/* Top Card Banner with Image & Pricing */}

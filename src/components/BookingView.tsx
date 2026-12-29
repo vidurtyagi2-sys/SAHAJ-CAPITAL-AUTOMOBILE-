@@ -30,7 +30,9 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { CallIcon } from './CallIcon';
 import { CustomerAuthModal } from './CustomerAuthModal';
-import { TaxInvoiceView } from './TaxInvoiceView';
+const TaxInvoiceView = React.lazy(() =>
+  import('./TaxInvoiceView').then((m) => ({ default: m.TaxInvoiceView }))
+);
 import { api } from '../config/api';
 import {
   loadRazorpayScript,
@@ -705,20 +707,31 @@ export const BookingView: React.FC<BookingViewProps> = ({
   // =========================================================================
   if (step === 'confirmed' && confirmedBooking) {
     return (
-      <TaxInvoiceView
-        booking={confirmedBooking}
-        smsQueuedNote
-        onTrackBooking={(id, phone) => {
-          clearLastConfirmedBooking();
-          onTrackBooking(id, phone);
-        }}
-        onBackToHome={() => {
-          clearLastConfirmedBooking();
-          setConfirmedBooking(null);
-          setStep('location');
-          onBackToHome();
-        }}
-      />
+      <React.Suspense
+        fallback={
+          <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+            <div className="w-8 h-8 rounded-full border-3 border-red-200 border-t-[#DC2626] animate-spin" />
+            <span className="text-xs font-extrabold text-neutral-600">
+              Loading Tax Invoice...
+            </span>
+          </div>
+        }
+      >
+        <TaxInvoiceView
+          booking={confirmedBooking}
+          smsQueuedNote
+          onTrackBooking={(id, phone) => {
+            clearLastConfirmedBooking();
+            onTrackBooking(id, phone);
+          }}
+          onBackToHome={() => {
+            clearLastConfirmedBooking();
+            setConfirmedBooking(null);
+            setStep('location');
+            onBackToHome();
+          }}
+        />
+      </React.Suspense>
     );
   }
 

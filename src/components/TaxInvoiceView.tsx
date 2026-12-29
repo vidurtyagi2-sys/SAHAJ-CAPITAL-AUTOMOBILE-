@@ -20,6 +20,7 @@ import { BrandLogo } from './BrandLogo';
 import { CallIcon } from './CallIcon';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { getGoogleMapsLocationUrl } from '../utils/razorpay';
+import { getSafeGoogleMapsUrl } from '../utils/safeUrl';
 
 interface TaxInvoiceViewProps {
   booking: BookingRecord;
@@ -53,12 +54,13 @@ export const TaxInvoiceView: React.FC<TaxInvoiceViewProps> = ({
     .replace(/\D/g, '')
     .slice(-10);
 
-  const mapUrl =
+  const mapUrl = getSafeGoogleMapsUrl(
     booking.customerLocation?.mapsLink ||
-    getGoogleMapsLocationUrl(
-      booking.customerLocation?.latitude ?? booking.customerLocation?.lat,
-      booking.customerLocation?.longitude ?? booking.customerLocation?.lng
-    );
+      getGoogleMapsLocationUrl(
+        booking.customerLocation?.latitude ?? booking.customerLocation?.lat,
+        booking.customerLocation?.longitude ?? booking.customerLocation?.lng
+      )
+  );
 
   const whatsappText = encodeURIComponent(
     `Hello ${BUSINESS_CONFIG.name},\n\n` +
