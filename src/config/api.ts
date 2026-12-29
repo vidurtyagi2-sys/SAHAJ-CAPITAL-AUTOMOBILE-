@@ -114,6 +114,21 @@ function cleanForFirebase<T extends Record<string, any>>(obj: T): T {
   return cleaned;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms = 6000, label = 'timeout'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label)), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 function snapshotToArray<T>(snapshotVal: unknown): T[] {
   if (!snapshotVal) return [];
   if (Array.isArray(snapshotVal)) return snapshotVal.filter(Boolean);
@@ -633,13 +648,17 @@ export const api = {
     let currentStatus: BookingStatus = 'Confirmed';
     try {
       if (rtdb && bookingId) {
-        const snap = await get(ref(rtdb, `bookings/${bookingId}`));
+        const snap = await withTimeout(
+          get(ref(rtdb, `bookings/${bookingId}`)),
+          3500,
+          'RTDB status lookup timeout'
+        );
         if (snap.exists() && snap.val()?.status) {
           currentStatus = snap.val().status as BookingStatus;
         }
       }
     } catch {
-      // Ignore
+      // Proceed immediately with fallback status
     }
 
     const nextStatus: BookingStatus = mech
@@ -666,10 +685,18 @@ export const api = {
 
     await Promise.allSettled([
       rtdb && bookingId
-        ? update(ref(rtdb, `bookings/${bookingId}`), patch)
+        ? withTimeout(
+            update(ref(rtdb, `bookings/${bookingId}`), patch),
+            6000,
+            'RTDB update timeout'
+          )
         : Promise.resolve(),
       db && bookingId
-        ? setDoc(doc(db, 'bookings', bookingId), patch, { merge: true })
+        ? withTimeout(
+            setDoc(doc(db, 'bookings', bookingId), patch, { merge: true }),
+            5000,
+            'Firestore update timeout'
+          )
         : Promise.resolve(),
     ]);
 
@@ -1310,14 +1337,18 @@ export const api = {
       (b) => b.bookingId === bookingId
     );
     let currentStatus: BookingStatus | undefined = localMatch?.status;
-    if (rtdb && bookingId) {
+    if (rtdb && bookingId && !currentStatus) {
       try {
-        const snap = await get(ref(rtdb, `bookings/${bookingId}`));
+        const snap = await withTimeout(
+          get(ref(rtdb, `bookings/${bookingId}`)),
+          3000,
+          'RTDB status lookup timeout'
+        );
         if (snap.exists() && snap.val()?.status) {
           currentStatus = snap.val().status as BookingStatus;
         }
       } catch {
-        // Fallback
+        // Proceed with local/default status
       }
     }
 
@@ -1325,27 +1356,56 @@ export const api = {
       ? currentStatus!
       : 'Mechanic Assigned';
 
-    const patch = {
+    const patch = cleanForFirebase({
       assignedMechanic: cleanedMechanic,
       assignedMechanicName: cleanedMechanic.name,
       assignedMechanicPhone: cleanedMechanic.phone,
       status: nextStatus,
-    };
+    });
 
-    const [fsRes, rtdbRes] = await Promise.allSettled([
-      db && bookingId
-        ? setDoc(doc(db, 'bookings', bookingId), patch, { merge: true })
-        : Promise.resolve(),
+    const rtdbPromise =
       rtdb && bookingId
-        ? update(ref(rtdb, `bookings/${bookingId}`), patch)
-        : Promise.resolve(),
+        ? withTimeout(
+            update(ref(rtdb, `bookings/${bookingId}`), patch),
+            6500,
+            'RTDB assign timeout'
+          )
+        : null;
+    const fsPromise =
+      db && bookingId
+        ? withTimeout(
+            setDoc(doc(db, 'bookings', bookingId), patch, { merge: true }),
+            5000,
+            'Firestore assign timeout'
+          )
+        : null;
+
+    const [rtdbRes, fsRes] = await Promise.allSettled([
+      rtdbPromise ?? Promise.resolve('skipped' as const),
+      fsPromise ?? Promise.resolve('skipped' as const),
     ]);
 
+    if (rtdbRes.status === 'rejected') {
+      console.warn('RTDB assignMechanicDetails error:', rtdbRes.reason);
+    }
     if (fsRes.status === 'rejected') {
       console.warn('Firestore assignMechanicDetails error:', fsRes.reason);
     }
-    if (rtdbRes.status === 'rejected') {
-      console.warn('RTDB assignMechanicDetails error:', rtdbRes.reason);
+
+    const rtdbHardError =
+      rtdbPromise !== null &&
+      rtdbRes.status === 'rejected' &&
+      !String(rtdbRes.reason?.message || '').includes('timeout');
+    const fsHardError =
+      fsPromise !== null &&
+      fsRes.status === 'rejected' &&
+      !String(fsRes.reason?.message || '').includes('timeout');
+
+    // Only fail if Firebase explicitly rejected BOTH writes (not a slow secondary timeout)
+    if (rtdbHardError && (fsPromise === null || fsHardError)) {
+      throw new Error(
+        'Could not save assigned mechanic to Firebase. Please check internet connection and try again.'
+      );
     }
 
     const current = getLocalItem<BookingRecord[]>(STORAGE_KEY, []);

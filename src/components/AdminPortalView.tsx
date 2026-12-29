@@ -33,6 +33,7 @@ import {
   Clock,
   Stamp,
   Upload,
+  Loader2,
 } from 'lucide-react';
 import {
   BUSINESS_CONFIG,
@@ -346,6 +347,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const [assignNote, setAssignNote] = useState('');
   const [assignError, setAssignError] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
+  const [assignToast, setAssignToast] = useState('');
+
+  useEffect(() => {
+    if (!assignToast) return;
+    const t = setTimeout(() => setAssignToast(''), 3200);
+    return () => clearTimeout(t);
+  }, [assignToast]);
 
   const openAssignModal = (booking: BookingRecord) => {
     setAssignModalBooking(booking);
@@ -353,30 +361,34 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       booking.assignedMechanic?.name || booking.assignedMechanicName || ''
     );
     setAssignPhone(
-      booking.assignedMechanic?.phone || booking.assignedMechanicPhone || ''
+      (booking.assignedMechanic?.phone || booking.assignedMechanicPhone || '')
+        .replace(/\D/g, '')
+        .slice(-10)
     );
     setAssignExperience(booking.assignedMechanic?.experience || '');
     setAssignNote(booking.assignedMechanic?.note || '');
     setAssignError('');
+    setAssignSaving(false);
   };
 
   const handleSaveAssignedMechanic = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assignModalBooking) return;
+    if (!assignModalBooking || assignSaving) return;
     setAssignError('');
 
     const cleanName = assignName.trim();
     const cleanPhone = assignPhone.replace(/\D/g, '').slice(-10);
 
     if (cleanName.length < 2) {
-      setAssignError('Please enter the mechanic name.');
+      setAssignError('Please enter the mechanic name (at least 2 letters).');
       return;
     }
     if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setAssignError('Please enter a valid 10-digit mobile number.');
+      setAssignError('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
 
+    const targetBookingId = assignModalBooking.bookingId;
     const details: AssignedMechanic = {
       name: cleanName,
       phone: cleanPhone,
@@ -388,11 +400,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     setAssignSaving(true);
     try {
       if (onAssignMechanicDetails) {
-        await onAssignMechanicDetails(assignModalBooking.bookingId, details);
+        await onAssignMechanicDetails(targetBookingId, details);
       }
       setAssignModalBooking(null);
-    } catch {
-      setAssignError('Could not save assigned mechanic. Please try again.');
+      setAssignToast(`Mechanic "${cleanName}" assigned to ${targetBookingId}.`);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save assigned mechanic. Please try again.';
+      setAssignError(message);
     } finally {
       setAssignSaving(false);
     }
@@ -2748,6 +2765,17 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         onRefreshData={onRefreshData}
       />
 
+      {/* Assign Mechanic Success Toast */}
+      {assignToast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl bg-green-600 text-white text-xs sm:text-sm font-extrabold shadow-xl flex items-center gap-2 max-w-sm"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{assignToast}</span>
+        </div>
+      )}
+
       {/* Assign Mechanic Modal */}
       {assignModalBooking && (
         <div
@@ -2782,8 +2810,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       type="button"
                       onClick={() => {
                         setAssignName(m.name);
-                        setAssignPhone(m.phoneNumber);
+                        setAssignPhone(
+                          (m.phoneNumber || '').replace(/\D/g, '').slice(-10)
+                        );
                         setAssignExperience(m.experienceYears || '');
+                        if (assignError) setAssignError('');
                       }}
                       className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 border border-[#DC2626] text-xs font-extrabold text-black cursor-pointer"
                     >
@@ -2804,7 +2835,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleSaveAssignedMechanic} className="space-y-3">
+            <form onSubmit={handleSaveAssignedMechanic} noValidate className="space-y-3">
               <div>
                 <label className="block text-xs font-extrabold text-black mb-1">
                   Mechanic Name <span className="text-[#DC2626]">*</span>
@@ -2813,7 +2844,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   type="text"
                   required
                   value={assignName}
-                  onChange={(e) => setAssignName(e.target.value)}
+                  onChange={(e) => {
+                    setAssignName(e.target.value);
+                    if (assignError) setAssignError('');
+                  }}
                   placeholder="Enter mechanic full name"
                   className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
                 />
@@ -2829,9 +2863,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   maxLength={10}
                   required
                   value={assignPhone}
-                  onChange={(e) =>
-                    setAssignPhone(e.target.value.replace(/\D/g, ''))
-                  }
+                  onChange={(e) => {
+                    setAssignPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                    if (assignError) setAssignError('');
+                  }}
                   placeholder="10-digit mobile number"
                   className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-300 text-sm font-medium text-black tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
                 />
@@ -2866,7 +2901,11 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
               <div className="grid grid-cols-2 gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAssignModalBooking(null)}
+                  onClick={() => {
+                    setAssignSaving(false);
+                    setAssignError('');
+                    setAssignModalBooking(null);
+                  }}
                   className="min-h-[44px] rounded-xl border border-neutral-300 hover:bg-neutral-100 text-xs font-extrabold text-black cursor-pointer"
                 >
                   Cancel
@@ -2874,9 +2913,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 <button
                   type="submit"
                   disabled={assignSaving}
-                  className="min-h-[44px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-70"
+                  className="min-h-[44px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-70 inline-flex items-center justify-center gap-1.5"
                 >
-                  {assignSaving ? 'Saving...' : 'Save & Notify Live'}
+                  {assignSaving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <span>Save &amp; Notify Live</span>
+                  )}
                 </button>
               </div>
             </form>

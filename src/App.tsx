@@ -534,6 +534,9 @@ export default function App() {
       assignedAt: mechanic.assignedAt || new Date().toISOString(),
     };
 
+    const previousBookings = bookings;
+    const previousNotifications = pushNotifications;
+
     setBookings((prev) =>
       prev.map((b) => {
         if (b.bookingId !== bookingId) return b;
@@ -559,7 +562,13 @@ export default function App() {
       )
     );
 
-    await api.assignMechanicDetails(bookingId, cleanedMechanic);
+    try {
+      await api.assignMechanicDetails(bookingId, cleanedMechanic);
+    } catch (err) {
+      setBookings(previousBookings);
+      setPushNotifications(previousNotifications);
+      throw err;
+    }
   };
 
   const handleMarkNotificationAsRead = (id: string) => {
@@ -728,132 +737,110 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-neutral-50 text-black">
-      {/* TOP HEADER (Full-bleed background, centered single-row content) */}
-      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b-2 border-[#DC2626]">
-        <div className="w-full max-w-7xl mx-auto h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 min-w-0">
-          {/* Zone 1: SAHAJ CAPITAL AUTOMOBILE Official Logo */}
+      {/* TOP HEADER (Responsive single-row layout for mobile, tablet & laptop) */}
+      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b-2 border-[#DC2626] shadow-2xs">
+        <div className="w-full max-w-7xl mx-auto h-[60px] sm:h-[68px] lg:h-[72px] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+          {/* Zone 1: Official Logo */}
           <button
             type="button"
             onClick={() => handleNavigateTab('home')}
-            className="flex items-center text-left cursor-pointer focus:outline-none group shrink-0"
+            className="flex items-center text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] rounded-md shrink-0"
           >
             <BrandLogo variant="compact" />
           </button>
 
-          {/* Zone 2: Clean Desktop Navigation Links */}
+          {/* Zone 2: Laptop/Desktop Navigation Links (4 concise items — no duplicate Book link) */}
           <nav
             aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-4 lg:gap-7 text-xs lg:text-sm font-extrabold text-black shrink-0"
+            className="hidden lg:flex items-center gap-1 xl:gap-2 min-w-0"
           >
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('home')}
-            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
-              activeTab === 'home'
-                ? 'border-[#DC2626]'
-                : 'border-transparent hover:border-red-300'
-            }`}
-          >
-            Home
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('book')}
-            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
-              activeTab === 'book'
-                ? 'border-[#DC2626]'
-                : 'border-transparent hover:border-red-300'
-            }`}
-          >
-            Book Now
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('track')}
-            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
-              activeTab === 'track'
-                ? 'border-[#DC2626]'
-                : 'border-transparent hover:border-red-300'
-            }`}
-          >
-            Track Booking
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('packages')}
-            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
-              activeTab === 'packages'
-                ? 'border-[#DC2626]'
-                : 'border-transparent hover:border-red-300'
-            }`}
-          >
-            Services / Packages
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('contact')}
-            className={`py-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap text-black ${
-              activeTab === 'contact'
-                ? 'border-[#DC2626]'
-                : 'border-transparent hover:border-red-300'
-            }`}
-          >
-            Contact
-          </button>
-        </nav>
+            {[
+              { id: 'home' as const, label: 'Home' },
+              { id: 'packages' as const, label: 'Services' },
+              { id: 'track' as const, label: 'Track Booking' },
+              { id: 'contact' as const, label: 'Contact' },
+            ].map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigateTab(item.id)}
+                  className={`relative px-3.5 xl:px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                    isActive
+                      ? 'font-extrabold bg-red-50'
+                      : 'font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black'
+                  }`}
+                >
+                  {item.label}
+                  {isActive && (
+                    <span className="absolute bottom-0.5 left-3.5 right-3.5 h-0.5 rounded-full bg-[#DC2626]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-        {/* Zone 3: Right Primary Action & Profile/Menu Icon */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => handleNavigateTab('book')}
-            className="inline-flex min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-white font-extrabold text-xs items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-          >
-            <CalendarPlus className="w-3.5 h-3.5 shrink-0 text-white" />
-            <span className="hidden sm:inline">Book Service</span>
-            <span className="sm:hidden">Book</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (customerAccount) {
-                setIsMenuOpen(true);
-              } else {
-                setShowHeaderAuthModal(true);
+          {/* Zone 3: Right Actions (Balanced for Mobile, Tablet & Laptop) */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Customer Login / Profile */}
+            <button
+              type="button"
+              onClick={() => {
+                if (customerAccount) {
+                  setIsMenuOpen(true);
+                } else {
+                  setShowHeaderAuthModal(true);
+                }
+              }}
+              aria-label={customerAccount ? 'Customer Profile' : 'Customer Login'}
+              title={
+                customerAccount
+                  ? `Logged in as ${customerAccount.name}`
+                  : 'Customer Login'
               }
-            }}
-            aria-label={customerAccount ? 'Customer Profile' : 'Customer Login'}
-            title={
-              customerAccount
-                ? `Logged in as ${customerAccount.name}`
-                : 'Customer Login'
-            }
-            className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer relative shrink-0 ${
-              customerAccount
-                ? 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
-                : 'border-[#DC2626] bg-red-50 hover:bg-red-100 text-black'
-            }`}
-          >
-            <UserCheck className="w-5 h-5" />
-            {customerAccount && (
-              <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white" />
-            )}
-            <span className="sr-only">
-              {customerAccount ? 'Customer Profile' : 'Customer Login'}
-            </span>
-          </button>
+              className={`h-10 min-w-[40px] px-2.5 lg:px-3.5 rounded-xl border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer relative shrink-0 ${
+                customerAccount
+                  ? 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                  : 'border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-900'
+              }`}
+            >
+              <UserCheck className="w-[18px] h-[18px] shrink-0" />
+              <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap max-w-[110px] truncate">
+                {customerAccount
+                  ? (customerAccount.name || 'Account').split(' ')[0]
+                  : 'Login'}
+              </span>
+              {customerAccount && (
+                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
+              )}
+              <span className="sr-only">
+                {customerAccount ? 'Customer Profile' : 'Customer Login'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIsMenuOpen(true)}
-            aria-label="Open menu"
-            className="min-h-[44px] min-w-[44px] rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <Menu className="w-5 h-5 text-black" />
-            <span className="sr-only">Navigation Menu</span>
-          </button>
-        </div>
+            {/* Primary Book Service CTA */}
+            <button
+              type="button"
+              onClick={() => handleNavigateTab('book')}
+              className="h-10 px-3 sm:px-4 lg:px-5 rounded-xl bg-[#DC2626] hover:bg-red-700 border border-red-800 text-white font-extrabold text-xs sm:text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs shrink-0"
+            >
+              <CalendarPlus className="w-4 h-4 shrink-0 text-white" />
+              <span className="hidden sm:inline">Book Service</span>
+              <span className="sm:hidden">Book</span>
+            </button>
+
+            {/* Mobile & Tablet Menu Button (Hidden on Laptop/Desktop) */}
+            <button
+              type="button"
+              onClick={() => setIsMenuOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden h-10 w-10 rounded-xl border border-neutral-300 bg-white hover:bg-red-50 text-black flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5 text-black" />
+              <span className="sr-only">Navigation Menu</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -915,7 +902,7 @@ export default function App() {
                     className="mt-2 w-full py-2.5 px-3 rounded-xl bg-red-50 border border-[#DC2626] text-xs font-extrabold text-black flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <CustomerLoginIcon className="w-5 h-5" />
-                    <span>Customer Login with Email ID</span>
+                    <span>Customer Login / Sign In</span>
                   </button>
                 )}
               </div>
