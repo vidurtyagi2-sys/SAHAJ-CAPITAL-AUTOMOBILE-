@@ -515,7 +515,8 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedId = loginId.trim();
-    if (!trimmedId || !password) {
+    const trimmedPassword = password.trim();
+    if (!trimmedId || !trimmedPassword) {
       setLoginError('Please enter both your Admin/Staff Login ID and Password.');
       return;
     }
@@ -526,15 +527,30 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       const res = await fetch(`${API_BASE_URL}/api/admin/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ loginId: trimmedId, password }),
+        body: JSON.stringify({ loginId: trimmedId, password: trimmedPassword }),
       });
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data?.success || !data?.token || !data?.user) {
-        setLoginError(
-          data?.error ||
-            'Invalid Admin/Staff ID or Password. Please check your credentials and try again.'
-        );
+        if (typeof data?.error === 'string' && data.error.trim()) {
+          setLoginError(data.error.trim());
+        } else if (res.status === 404) {
+          setLoginError(
+            'Admin login route not found on the backend. Please redeploy the latest server.js on Render.'
+          );
+        } else if (res.status === 429) {
+          setLoginError(
+            'Too many login attempts. Please wait 15 minutes and try again.'
+          );
+        } else if (res.status === 503) {
+          setLoginError(
+            'Admin login is not configured on Render yet. Please verify ADMIN_EMAIL and ADMIN_PASSWORD.'
+          );
+        } else {
+          setLoginError(
+            'Email or password did not match. Please double-check your Admin Email/ID and Password and try again.'
+          );
+        }
         return;
       }
 
@@ -829,13 +845,17 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 <input
                   id="adminLoginId"
                   type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   value={loginId}
                   onChange={(e) => {
                     setLoginId(e.target.value);
                     if (loginError) setLoginError('');
                   }}
-                  placeholder="Enter your Login ID or Email"
+                  placeholder="Enter your Admin Email or Staff ID"
                   className="w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm text-black font-semibold placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
                 />
               </div>
@@ -853,6 +873,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 <input
                   id="adminPassword"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => {

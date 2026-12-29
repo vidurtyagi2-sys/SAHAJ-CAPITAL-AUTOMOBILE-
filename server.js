@@ -311,11 +311,24 @@ function toPublicStaffAccount(record) {
   };
 }
 
+function normalizeEnvValue(rawValue) {
+  let val = String(rawValue ?? '').trim();
+  if (
+    val.length >= 2 &&
+    ((val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'")))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 function getConfiguredOwnerIdentifiers() {
-  const primary = String(process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL)
-    .trim()
-    .toLowerCase();
-  const list = new Set([primary, 'admin', '9548984717', '09548984717']);
+  const primary = normalizeEnvValue(process.env.ADMIN_EMAIL).toLowerCase();
+  const list = new Set(['admin', '9548984717', '09548984717']);
+  if (primary) {
+    list.add(primary);
+  }
   return { primary, list };
 }
 
@@ -712,7 +725,7 @@ app.get('/api/health', (_req, res) => {
 app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
   try {
     const rawLoginId = sanitizeText(req.body?.loginId, 160);
-    const rawPassword = String(req.body?.password ?? '');
+    const rawPassword = String(req.body?.password ?? '').trim();
     if (!rawLoginId || !rawPassword || rawPassword.length > 256) {
       return res.status(400).json({
         success: false,
@@ -722,15 +735,17 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
 
     const normalizedId = rawLoginId.toLowerCase();
     const { primary: ownerEmail, list: ownerIds } = getConfiguredOwnerIdentifiers();
-    const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || '');
+    const configuredAdminPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
 
-    // 1. Check Owner credentials (env vars only — never hardcoded)
+    // 1. Check Owner credentials (strictly from ADMIN_EMAIL / ADMIN_PASSWORD env vars)
     if (ownerIds.has(normalizedId)) {
-      if (!configuredAdminPassword) {
+      const missingVars = [];
+      if (!ownerEmail) missingVars.push('ADMIN_EMAIL');
+      if (!configuredAdminPassword) missingVars.push('ADMIN_PASSWORD');
+      if (missingVars.length > 0) {
         return res.status(503).json({
           success: false,
-          error:
-            'Admin login is not configured on the server yet. Set ADMIN_PASSWORD in Render Environment Variables.',
+          error: `Admin login is not configured on Render yet: missing ${missingVars.join(' and ')} environment variable${missingVars.length > 1 ? 's' : ''}.`,
         });
       }
       if (verifySecretStringTimingSafe(rawPassword, configuredAdminPassword)) {
@@ -745,7 +760,7 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
       }
       return res.status(401).json({
         success: false,
-        error: 'Invalid Admin/Staff ID or Password. Please check your credentials and try again.',
+        error: 'Email or password did not match. Please double-check your Admin Email and Password and try again.',
       });
     }
 
@@ -765,9 +780,20 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
       return res.status(200).json({ success: true, token, expiresAt, user });
     }
 
+    // 3. If env vars aren't configured at all yet, guide the owner clearly instead of a vague 401
+    if (!ownerEmail || !configuredAdminPassword) {
+      const missingVars = [];
+      if (!ownerEmail) missingVars.push('ADMIN_EMAIL');
+      if (!configuredAdminPassword) missingVars.push('ADMIN_PASSWORD');
+      return res.status(503).json({
+        success: false,
+        error: `Admin login is not configured on Render yet: missing ${missingVars.join(' and ')} environment variable${missingVars.length > 1 ? 's' : ''}.`,
+      });
+    }
+
     return res.status(401).json({
       success: false,
-      error: 'Invalid Admin/Staff ID or Password. Please check your credentials and try again.',
+      error: 'Email or password did not match. Please double-check your Admin Email/ID and Password and try again.',
     });
   } catch (err) {
     console.error('[Admin Auth] login error:', err && err.message ? err.message : err);
