@@ -684,7 +684,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 Logged in Customer
               </span>
               <span className="text-sm font-extrabold text-black truncate block">
-                {customerAccount.name} ({customerAccount.email})
+                {customerAccount.name} (
+                {customerAccount.email ||
+                  (customerAccount.phoneNumber
+                    ? `+91 ${customerAccount.phoneNumber}`
+                    : 'Customer')}
+                )
               </span>
             </div>
           </div>
@@ -819,7 +824,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           <div className="flex items-center justify-between gap-2 px-1">
             <h2 className="text-base sm:text-lg font-extrabold text-black flex items-center gap-2 min-w-0">
               <ClipboardList className="w-5 h-5 text-[#DC2626] shrink-0" />
-              <span className="truncate">All Bookings for {customerAccount.email}</span>
+              <span className="truncate">
+                All Bookings for{' '}
+                {customerAccount.email ||
+                  (customerAccount.phoneNumber
+                    ? `+91 ${customerAccount.phoneNumber}`
+                    : customerAccount.name)}
+              </span>
             </h2>
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs font-bold text-neutral-600">

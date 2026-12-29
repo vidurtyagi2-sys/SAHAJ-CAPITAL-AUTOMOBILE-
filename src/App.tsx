@@ -889,7 +889,10 @@ export default function App() {
                           Customer Logged In:
                         </span>
                         <span className="text-xs font-extrabold text-black truncate block">
-                          {customerAccount.email}
+                          {customerAccount.email ||
+                            (customerAccount.phoneNumber
+                              ? `${customerAccount.name} (+91 ${customerAccount.phoneNumber})`
+                              : customerAccount.name)}
                         </span>
                       </div>
                     </div>

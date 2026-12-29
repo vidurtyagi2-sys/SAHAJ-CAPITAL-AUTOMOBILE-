@@ -91,13 +91,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   onClose,
   onAuthSuccess,
 }) => {
+  const [loginMethod, setLoginMethod] = useState<'mobile' | 'email'>('mobile');
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [loadingMethod, setLoadingMethod] = useState<'google' | 'email' | null>(null);
+  const [loadingMethod, setLoadingMethod] = useState<'google' | 'email' | 'mobile' | null>(null);
   const loading = loadingMethod !== null;
 
   if (!isOpen) return null;
@@ -246,6 +247,67 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
     }
   };
 
+  const handleMobileNameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    const cleanName = fullName.trim();
+    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid email address or leave it blank.');
+      return;
+    }
+
+    setLoadingMethod('mobile');
+    const mobileUid = `SCA-MOB-${cleanPhone}`;
+    const instantAccount: CustomerAccount = {
+      id: mobileUid,
+      name: cleanName,
+      email: cleanEmail,
+      phoneNumber: cleanPhone,
+      loggedInAt: formatLoginTime(),
+    };
+
+    // Immediately log the user in & close modal (0ms wait)
+    onAuthSuccess(instantAccount);
+    setLoadingMethod(null);
+    onClose();
+
+    // Background hydrate saved address/email & persist profile (non-blocking)
+    void (async () => {
+      try {
+        const existing = await api.getCustomerProfile(mobileUid).catch(() => null);
+        const mergedAccount: CustomerAccount = {
+          ...instantAccount,
+          name: cleanName,
+          phoneNumber: cleanPhone,
+          email: cleanEmail || existing?.email || '',
+          address: existing?.address || undefined,
+        };
+        if (
+          existing &&
+          (existing.address !== instantAccount.address ||
+            (!cleanEmail && existing.email))
+        ) {
+          onAuthSuccess(mergedAccount);
+        }
+        await api.saveCustomerProfile(mergedAccount);
+      } catch {
+        // Safe non-blocking fallback
+      }
+    })();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -328,114 +390,215 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         <div className="flex items-center gap-3 my-4">
           <div className="flex-1 h-px bg-neutral-200" />
           <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-            or with email
+            or continue with
           </span>
           <div className="flex-1 h-px bg-neutral-200" />
         </div>
 
-        <form onSubmit={handleEmailSubmit} className="space-y-3.5">
-          {mode === 'signup' && (
-            <>
+        {/* Login Method Switcher: Name & Mobile vs Email & Password */}
+        <div
+          role="tablist"
+          aria-label="Customer login method"
+          className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-neutral-100 border border-neutral-200 mb-4"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={loginMethod === 'mobile'}
+            onClick={() => {
+              setLoginMethod('mobile');
+              setError('');
+            }}
+            className={`min-h-[38px] px-2.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              loginMethod === 'mobile'
+                ? 'bg-white text-[#DC2626] border border-[#DC2626]/40 shadow-2xs'
+                : 'text-neutral-600 hover:text-black'
+            }`}
+          >
+            Name &amp; Mobile
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={loginMethod === 'email'}
+            onClick={() => {
+              setLoginMethod('email');
+              setError('');
+            }}
+            className={`min-h-[38px] px-2.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              loginMethod === 'email'
+                ? 'bg-white text-[#DC2626] border border-[#DC2626]/40 shadow-2xs'
+                : 'text-neutral-600 hover:text-black'
+            }`}
+          >
+            Email &amp; Password
+          </button>
+        </div>
+
+        {loginMethod === 'mobile' ? (
+          <form onSubmit={handleMobileNameSubmit} className="space-y-3.5">
+            <div className="relative">
+              <User className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Full Name *"
+                autoComplete="name"
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+              />
+            </div>
+
+            <div className="relative">
+              <div className="absolute left-3.5 top-1/2 -translate-y-1/2">
+                <CallIcon className="w-3.5 h-3.5" />
+              </div>
+              <input
+                type="tel"
+                required
+                inputMode="numeric"
+                maxLength={10}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+                placeholder="Mobile Number (10 digits) *"
+                autoComplete="tel-national"
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+              />
+            </div>
+
+            <div className="relative">
+              <Mail className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email Address (Optional, for invoice)"
+                autoComplete="email"
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-70"
+            >
+              {loadingMethod === 'mobile' && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Login with Name &amp; Mobile</span>
+            </button>
+          </form>
+        ) : (
+          <>
+            <form onSubmit={handleEmailSubmit} className="space-y-3.5">
+              {mode === 'signup' && (
+                <>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Full Name"
+                      className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                    />
+                  </div>
+                  <div className="relative">
+                    <div className="absolute left-3.5 top-1/2 -translate-y-1/2">
+                      <CallIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Mobile Number (10 digits, optional)"
+                      className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                    />
+                  </div>
+                </>
+              )}
+
               <div className="relative">
-                <User className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
+                  type="email"
                   required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Full Name"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email Address"
+                  autoComplete="email"
                   className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
                 />
               </div>
+
               <div className="relative">
-                <div className="absolute left-3.5 top-1/2 -translate-y-1/2">
-                  <CallIcon className="w-3.5 h-3.5" />
-                </div>
+                <Lock className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Mobile Number (10 digits, optional)"
-                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black tabular-nums focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password (min. 6 characters)"
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
                 />
               </div>
-            </>
-          )}
 
-          <div className="relative">
-            <Mail className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email Address"
-              autoComplete="email"
-              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-            />
-          </div>
-
-          <div className="relative">
-            <Lock className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password (min. 6 characters)"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-neutral-300 bg-neutral-50 focus:bg-white text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-[#DC2626]"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-70"
-          >
-            {loadingMethod === 'email' && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{mode === 'login' ? 'Login' : 'Create Account'}</span>
-          </button>
-        </form>
-
-        <div className="mt-4 text-center text-xs font-semibold text-neutral-600">
-          {mode === 'login' ? (
-            <>
-              New customer?{' '}
               <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setError('');
-                }}
-                className="font-extrabold text-[#DC2626] hover:underline cursor-pointer"
+                type="submit"
+                disabled={loading}
+                className="w-full min-h-[46px] rounded-xl bg-[#DC2626] hover:bg-red-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-70"
               >
-                Sign up here
+                {loadingMethod === 'email' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{mode === 'login' ? 'Login' : 'Create Account'}</span>
               </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError('');
-                }}
-                className="font-extrabold text-[#DC2626] hover:underline cursor-pointer"
-              >
-                Login here
-              </button>
-            </>
-          )}
-        </div>
+            </form>
 
-        <p className="mt-4 pt-3 border-t border-neutral-200 text-[11px] font-semibold text-neutral-500 flex items-center justify-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#DC2626]" />
-          <span>Secured by Firebase Authentication · Passwords are never stored</span>
+            <div className="mt-4 text-center text-xs font-semibold text-neutral-600">
+              {mode === 'login' ? (
+                <>
+                  New customer?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setError('');
+                    }}
+                    className="font-extrabold text-[#DC2626] hover:underline cursor-pointer"
+                  >
+                    Sign up here
+                  </button>
+                </>
+              ) : (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError('');
+                    }}
+                    className="font-extrabold text-[#DC2626] hover:underline cursor-pointer"
+                  >
+                    Login here
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        <p className="mt-4 pt-3 border-t border-neutral-200 text-[11px] font-semibold text-neutral-500 flex items-center justify-center gap-1.5 text-center">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+          <span>
+            {loginMethod === 'mobile'
+              ? 'Fast doorstep login · Your details auto-fill & bookings sync by mobile'
+              : 'Secured by Firebase Authentication · Passwords are never stored'}
+          </span>
         </p>
       </div>
     </div>

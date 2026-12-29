@@ -64,7 +64,7 @@ export const BUSINESS_CONFIG = {
   workingHours: {
     days: 'Monday – Sunday (All 7 Days Open)',
     timings: '8:30 AM – 8:00 PM',
-    doorstepTimings: '9:00 AM – 7:00 PM',
+    doorstepTimings: '7:00 AM – 7:00 PM',
     emergencyNote: 'Express breakdown & doorstep pickup available across Ghaziabad & NCR.',
   },
   googleMapsUrl:
