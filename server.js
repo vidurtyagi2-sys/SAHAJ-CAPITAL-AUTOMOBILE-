@@ -429,6 +429,7 @@ const BOOKING_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const recentOrdersByKey = new Map();
 const processedPayLaterByRef = new Map();
 const processedPaymentsByKey = new Map();
+const sentNotificationsByKey = new Map();
 
 function pruneIdempotencyMap(map, ttlMs) {
   const now = Date.now();
@@ -728,17 +729,158 @@ async function sendTraccarSms(payload) {
   }
 }
 
-// Launch all 3 notifications completely independently (fire-and-forget in parallel)
-function queueNotificationsInBackground(payload) {
+// Build exact notification payload matching EmailJS template & Make.com HTTP module
+function buildBookingNotificationPayload(booking) {
+  const bookingSlot = [booking.slotDate, booking.slotTime]
+    .map((v) => sanitizeText(v, 80))
+    .filter(Boolean)
+    .join(' · ');
+
+  return {
+    booking_id: sanitizeText(booking.bookingRef, 60),
+    customer_name: sanitizeText(booking.customerName || 'Customer', 120),
+    customer_phone: sanitizeText(booking.customerPhone || '', 20),
+    to_email: sanitizeText(booking.customerEmail || '', 160),
+    service_name: sanitizeText(booking.serviceName || 'Doorstep Bike Service', 160),
+    booking_slot: bookingSlot,
+    payment_status: sanitizeText(
+      booking.paymentStatusLabel || (booking.isPaid ? 'PAID' : 'PENDING - PAY AFTER SERVICE'),
+      80
+    ),
+    total_amount: fmtInr(booking.gst?.totalAmount ?? booking.totalAmount ?? 0),
+    service_address: sanitizeText(booking.address || '', 350),
+  };
+}
+
+// 4. Independent Make.com Webhook sender (env-only URL, HTTPS-validated, 10s timeout)
+async function sendMakeWebhook(bookingRef, notificationPayload) {
+  const rawWebhookUrl = normalizeEnvValue(process.env.MAKE_WEBHOOK_URL);
+  if (!rawWebhookUrl) {
+    console.log(`[Make.com] Skipped [${bookingRef}]: MAKE_WEBHOOK_URL is not configured.`);
+    return false;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawWebhookUrl);
+    if (parsedUrl.protocol !== 'https:') {
+      throw new Error(`Unsupported protocol: ${parsedUrl.protocol}`);
+    }
+  } catch (err) {
+    console.error(`[Make.com] Invalid MAKE_WEBHOOK_URL [${bookingRef}]:`, err?.message || err);
+    return false;
+  }
+
+  try {
+    const res = await fetch(parsedUrl.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(notificationPayload),
+      signal: AbortSignal.timeout(10000),
+    });
+    console.log(`[Make.com] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'})`);
+    return res.ok;
+  } catch (err) {
+    console.error(
+      `[Make.com] FAILED [${bookingRef}]:`,
+      err?.name || '',
+      err?.code || '',
+      err?.message || err
+    );
+    return false;
+  }
+}
+
+// 5. Independent EmailJS REST API sender (env-only credentials, 10s timeout)
+async function sendEmailJsNotification(bookingRef, notificationPayload) {
+  const serviceId = normalizeEnvValue(process.env.EMAILJS_SERVICE_ID);
+  const templateId = normalizeEnvValue(process.env.EMAILJS_TEMPLATE_ID);
+  const publicKey = normalizeEnvValue(process.env.EMAILJS_PUBLIC_KEY);
+  const privateKey = normalizeEnvValue(process.env.EMAILJS_PRIVATE_KEY);
+
+  if (!serviceId || !templateId || !publicKey) {
+    console.log(
+      `[EmailJS] Skipped [${bookingRef}]: EMAILJS_SERVICE_ID/EMAILJS_TEMPLATE_ID/EMAILJS_PUBLIC_KEY not configured.`
+    );
+    return false;
+  }
+
+  if (!isValidEmail(notificationPayload.to_email)) {
+    console.log(`[EmailJS] Skipped [${bookingRef}]: no valid customer email.`);
+    return false;
+  }
+
+  const body = {
+    service_id: serviceId,
+    template_id: templateId,
+    user_id: publicKey,
+    template_params: notificationPayload,
+  };
+  if (privateKey) {
+    body.accessToken = privateKey;
+  }
+
+  try {
+    const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    const respText = await res.text().catch(() => '');
+    console.log(
+      `[EmailJS] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'}) | ${respText.slice(0, 160)}`
+    );
+    return res.ok;
+  } catch (err) {
+    console.error(
+      `[EmailJS] FAILED [${bookingRef}]:`,
+      err?.name || '',
+      err?.code || '',
+      err?.message || err
+    );
+    return false;
+  }
+}
+
+// Single deduplicated booking notification dispatcher (Make.com + EmailJS + Admin Email + Traccar SMS)
+// Uses Zoho SMTP customer email only as fallback if EmailJS is not configured or fails, preventing duplicate customer emails.
+function sendBookingNotifications(booking) {
+  const bookingRef = sanitizeText(booking?.bookingRef || '', 60);
+  const statusKey = booking?.isPaid ? 'PAID' : 'PENDING';
+  const dedupeKey = `${bookingRef}:${statusKey}`;
+
+  pruneIdempotencyMap(sentNotificationsByKey, BOOKING_IDEMPOTENCY_TTL_MS);
+  if (bookingRef && sentNotificationsByKey.has(dedupeKey)) {
+    console.log(`[Notifications] Skipped duplicate dispatch for ${dedupeKey}`);
+    return false;
+  }
+  if (bookingRef) {
+    sentNotificationsByKey.set(dedupeKey, { createdAt: Date.now() });
+  }
+
+  const notificationPayload = buildBookingNotificationPayload(booking);
+
   setImmediate(() => {
-    void sendCustomerEmail(payload);
+    void sendMakeWebhook(bookingRef, notificationPayload);
   });
+
+  setImmediate(async () => {
+    const emailJsSent = await sendEmailJsNotification(bookingRef, notificationPayload);
+    if (!emailJsSent) {
+      void sendCustomerEmail(booking);
+    }
+  });
+
   setImmediate(() => {
-    void sendAdminEmail(payload);
+    void sendAdminEmail(booking);
   });
+
   setImmediate(() => {
-    void sendTraccarSms(payload);
+    void sendTraccarSms(booking);
   });
+
+  return true;
 }
 
 // Health check
@@ -1161,8 +1303,8 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       response: responsePayload,
     });
 
-    // Fire-and-forget independent notifications in background — respond immediately!
-    queueNotificationsInBackground({
+    // Fire-and-forget deduplicated notifications (Make.com + EmailJS + Admin + SMS) — respond immediately!
+    sendBookingNotifications({
       bookingRef,
       paymentId: '',
       paymentStatusLabel: 'PENDING - PAY AFTER SERVICE',
@@ -1319,8 +1461,8 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
     processedPaymentsByKey.set(`pay:${safePaymentId}`, cacheRecord);
     processedPaymentsByKey.set(`ord:${safeOrderId}`, cacheRecord);
 
-    // Fire-and-forget independent notifications in background — respond HTTP 200 immediately!
-    queueNotificationsInBackground({
+    // Fire-and-forget deduplicated notifications (Make.com + EmailJS + Admin + SMS) — respond HTTP 200 immediately!
+    sendBookingNotifications({
       bookingRef: safeBookingRef,
       paymentId: safePaymentId,
       paymentStatusLabel: 'PAID (Online via Razorpay)',
