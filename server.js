@@ -456,15 +456,37 @@ function getRazorpayClient() {
 
 const DEFAULT_TRACCAR_SMS_URL = 'https://www.traccar.org/sms/';
 
+function getAdminAlertEmail() {
+  return (
+    normalizeEnvValue(process.env.ADMIN_ALERT_EMAIL) ||
+    normalizeEnvValue(process.env.ADMIN_BCC_EMAIL) ||
+    DEFAULT_ADMIN_EMAIL
+  );
+}
+
+function resolveSmtpHost(user) {
+  const explicit = normalizeEnvValue(process.env.SMTP_HOST);
+  if (explicit) return explicit;
+  const lower = String(user || '').toLowerCase();
+  if (lower.endsWith('@zohomail.in') || lower.endsWith('@zoho.in')) {
+    return 'smtp.zoho.in';
+  }
+  if (lower.endsWith('@zohomail.com') || lower.endsWith('@zoho.com')) {
+    return 'smtp.zoho.com';
+  }
+  return 'smtp.gmail.com';
+}
+
 function getMailTransporter() {
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+  const user = normalizeEnvValue(process.env.SMTP_USER);
+  const pass = normalizeEnvValue(process.env.SMTP_PASS);
   if (!user || !pass) {
     return null;
   }
-  const smtpPort = Number(process.env.SMTP_PORT) || 465;
+  const smtpPort = Number(normalizeEnvValue(process.env.SMTP_PORT)) || 465;
+  const host = resolveSmtpHost(user);
   return nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    host,
     port: smtpPort,
     secure: smtpPort === 465,
     auth: { user, pass },
@@ -550,14 +572,15 @@ async function sendCustomerEmail(payload) {
     return;
   }
 
-  if (!transporter || !process.env.SMTP_USER) {
+  const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
+  if (!transporter || !smtpUser) {
     console.warn(`[Email/Customer] Skipped [${bookingRef}]: SMTP_USER/SMTP_PASS not configured.`);
-    return;
+    return false;
   }
 
   try {
     const info = await transporter.sendMail({
-      from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
+      from: `"SCA SERVICE" <${smtpUser}>`,
       to: customerEmail,
       subject: sanitizeHeaderText(`${isPaid ? 'PAID Invoice' : 'Booking Confirmed (Pay Later)'}: ${bookingRef} — SCA SERVICE`, 180),
       html: `
@@ -592,12 +615,14 @@ async function sendCustomerEmail(payload) {
       `,
     });
     console.log(`[Email/Customer] SUCCESS [${bookingRef}] -> ${customerEmail} (messageId: ${info?.messageId || 'n/a'})`);
+    return true;
   } catch (err) {
-    console.error(`[Email/Customer] FAILED [${bookingRef}] -> ${customerEmail}:`, err?.code || '', err?.message || err);
+    console.error(`[Email/Customer] FAILED [${bookingRef}] -> ${customerEmail} (host: ${resolveSmtpHost(smtpUser)}):`, err?.code || '', err?.responseCode || '', err?.message || err);
+    return false;
   }
 }
 
-// 2. Independent Admin Alert Email sender (isolated try/catch + short timeouts)
+// 2. Independent Admin Alert Email sender (always targets ADMIN_ALERT_EMAIL / sahajcapitalautomobile@zohomail.in, NOT login ADMIN_EMAIL)
 async function sendAdminEmail(payload) {
   const {
     bookingRef,
@@ -617,10 +642,10 @@ async function sendAdminEmail(payload) {
     locationMapUrl,
   } = payload;
 
-  const adminEmail = process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL;
+  const adminEmail = getAdminAlertEmail();
   if (!isValidEmail(adminEmail)) {
-    console.warn(`[Email/Admin] Skipped [${bookingRef}]: invalid admin email.`);
-    return;
+    console.warn(`[Email/Admin] Skipped [${bookingRef}]: invalid ADMIN_ALERT_EMAIL.`);
+    return false;
   }
 
   let transporter = null;
@@ -628,17 +653,18 @@ async function sendAdminEmail(payload) {
     transporter = getMailTransporter();
   } catch (err) {
     console.error(`[Email/Admin] Transporter init error [${bookingRef}]:`, err?.code || '', err?.message || err);
-    return;
+    return false;
   }
 
-  if (!transporter || !process.env.SMTP_USER) {
+  const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
+  if (!transporter || !smtpUser) {
     console.warn(`[Email/Admin] Skipped [${bookingRef}]: SMTP_USER/SMTP_PASS not configured.`);
-    return;
+    return false;
   }
 
   try {
     const info = await transporter.sendMail({
-      from: `"SCA SERVICE" <${process.env.SMTP_USER}>`,
+      from: `"SCA SERVICE" <${smtpUser}>`,
       to: adminEmail,
       subject: sanitizeHeaderText(`${isPaid ? 'NEW PAID BOOKING' : 'NEW PAY-LATER BOOKING'}: ${bookingRef} (${customerName})`, 180),
       html: `
@@ -666,25 +692,28 @@ async function sendAdminEmail(payload) {
       `,
     });
     console.log(`[Email/Admin] SUCCESS [${bookingRef}] -> ${adminEmail} (messageId: ${info?.messageId || 'n/a'})`);
+    return true;
   } catch (err) {
-    console.error(`[Email/Admin] FAILED [${bookingRef}] -> ${adminEmail}:`, err?.code || '', err?.message || err);
+    console.error(`[Email/Admin] FAILED [${bookingRef}] -> ${adminEmail} (host: ${resolveSmtpHost(smtpUser)}):`, err?.code || '', err?.responseCode || '', err?.message || err);
+    return false;
   }
 }
 
-// 3. Independent Traccar SMS sender (10s timeout + exact HTTP status & response log)
+// 3. Independent Traccar SMS sender (normalized env vars, 10s timeout + exact HTTP status & response log)
 async function sendTraccarSms(payload) {
   const { bookingRef, isPaid, customerPhone, bikeModel, serviceName, gst, slotDate, slotTime } = payload;
-  const traccarUrl = process.env.TRACCAR_SMS_URL || DEFAULT_TRACCAR_SMS_URL;
-  const traccarToken = process.env.TRACCAR_SMS_TOKEN;
+  const traccarUrl = normalizeEnvValue(process.env.TRACCAR_SMS_URL) || DEFAULT_TRACCAR_SMS_URL;
+  const traccarToken = normalizeEnvValue(process.env.TRACCAR_SMS_TOKEN);
+  const traccarDeviceId = normalizeEnvValue(process.env.TRACCAR_DEVICE_ID);
   const formattedPhone = formatIndianPhone(customerPhone);
 
   if (!traccarToken) {
-    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: TRACCAR_SMS_TOKEN is not set.`);
-    return;
+    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: TRACCAR_SMS_TOKEN is not set in Render.`);
+    return false;
   }
   if (!formattedPhone) {
-    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: invalid phone number.`);
-    return;
+    console.warn(`[Traccar SMS] Skipped [${bookingRef}]: invalid customer phone number.`);
+    return false;
   }
 
   let parsedUrl;
@@ -695,12 +724,20 @@ async function sendTraccarSms(payload) {
     }
   } catch (err) {
     console.error(`[Traccar SMS] Invalid TRACCAR_SMS_URL [${bookingRef}]:`, err?.message || err);
-    return;
+    return false;
   }
 
   const smsMessage = isPaid
     ? `SCA SERVICE: PAID! ID: ${bookingRef}. Total: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`
     : `SCA SERVICE: Booking Confirmed (Pay After Service)! ID: ${bookingRef}. Total Due: Rs.${fmtInr(gst.totalAmount)} (incl. 18% GST). ${serviceName} for ${bikeModel} on ${slotDate} (${slotTime}). Support: 9548984717`;
+
+  const smsBody = {
+    to: formattedPhone,
+    message: smsMessage,
+  };
+  if (traccarDeviceId) {
+    smsBody.deviceId = traccarDeviceId;
+  }
 
   try {
     const smsRes = await fetch(parsedUrl.toString(), {
@@ -709,16 +746,14 @@ async function sendTraccarSms(payload) {
         'Content-Type': 'application/json',
         Authorization: traccarToken,
       },
-      body: JSON.stringify({
-        to: formattedPhone,
-        message: smsMessage,
-      }),
+      body: JSON.stringify(smsBody),
       signal: AbortSignal.timeout(10000),
     });
     const respText = await smsRes.text().catch(() => '');
     console.log(
       `[Traccar SMS] [${bookingRef}] HTTP ${smsRes.status} (${smsRes.ok ? 'OK' : 'ERROR'}) -> ${formattedPhone} | body: ${respText.slice(0, 400)}`
     );
+    return smsRes.ok;
   } catch (err) {
     console.error(
       `[Traccar SMS] FAILED [${bookingRef}] -> ${formattedPhone}:`,
@@ -726,6 +761,7 @@ async function sendTraccarSms(payload) {
       err?.code || '',
       err?.message || err
     );
+    return false;
   }
 }
 
@@ -752,11 +788,11 @@ function buildBookingNotificationPayload(booking) {
   };
 }
 
-// 4. Independent Make.com Webhook sender (env-only URL, HTTPS-validated, 10s timeout)
+// 4. Independent Make.com Webhook sender (env-only URL, HTTPS-validated, 10s timeout + HTTP status/body log)
 async function sendMakeWebhook(bookingRef, notificationPayload) {
   const rawWebhookUrl = normalizeEnvValue(process.env.MAKE_WEBHOOK_URL);
   if (!rawWebhookUrl) {
-    console.log(`[Make.com] Skipped [${bookingRef}]: MAKE_WEBHOOK_URL is not configured.`);
+    console.warn(`[Make.com] Skipped [${bookingRef}]: MAKE_WEBHOOK_URL is not configured in Render.`);
     return false;
   }
 
@@ -778,7 +814,10 @@ async function sendMakeWebhook(bookingRef, notificationPayload) {
       body: JSON.stringify(notificationPayload),
       signal: AbortSignal.timeout(10000),
     });
-    console.log(`[Make.com] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'})`);
+    const respText = await res.text().catch(() => '');
+    console.log(
+      `[Make.com] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'}) | body: ${respText.slice(0, 300)}`
+    );
     return res.ok;
   } catch (err) {
     console.error(
@@ -791,22 +830,22 @@ async function sendMakeWebhook(bookingRef, notificationPayload) {
   }
 }
 
-// 5. Independent EmailJS REST API sender (env-only credentials, 10s timeout)
-async function sendEmailJsNotification(bookingRef, notificationPayload) {
+// 5. Independent EmailJS REST API sender (env-only credentials, 10s timeout + HTTP status/body log)
+async function sendEmailJsNotification(bookingRef, notificationPayload, label = 'Customer') {
   const serviceId = normalizeEnvValue(process.env.EMAILJS_SERVICE_ID);
   const templateId = normalizeEnvValue(process.env.EMAILJS_TEMPLATE_ID);
   const publicKey = normalizeEnvValue(process.env.EMAILJS_PUBLIC_KEY);
   const privateKey = normalizeEnvValue(process.env.EMAILJS_PRIVATE_KEY);
 
   if (!serviceId || !templateId || !publicKey) {
-    console.log(
-      `[EmailJS] Skipped [${bookingRef}]: EMAILJS_SERVICE_ID/EMAILJS_TEMPLATE_ID/EMAILJS_PUBLIC_KEY not configured.`
+    console.warn(
+      `[EmailJS/${label}] Skipped [${bookingRef}]: missing EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, or EMAILJS_PUBLIC_KEY in Render.`
     );
     return false;
   }
 
   if (!isValidEmail(notificationPayload.to_email)) {
-    console.log(`[EmailJS] Skipped [${bookingRef}]: no valid customer email.`);
+    console.warn(`[EmailJS/${label}] Skipped [${bookingRef}]: invalid or empty to_email.`);
     return false;
   }
 
@@ -829,12 +868,12 @@ async function sendEmailJsNotification(bookingRef, notificationPayload) {
     });
     const respText = await res.text().catch(() => '');
     console.log(
-      `[EmailJS] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'}) | ${respText.slice(0, 160)}`
+      `[EmailJS/${label}] [${bookingRef}] HTTP ${res.status} (${res.ok ? 'OK' : 'ERROR'}) | body: ${respText.slice(0, 300)}`
     );
     return res.ok;
   } catch (err) {
     console.error(
-      `[EmailJS] FAILED [${bookingRef}]:`,
+      `[EmailJS/${label}] FAILED [${bookingRef}]:`,
       err?.name || '',
       err?.code || '',
       err?.message || err
@@ -843,9 +882,13 @@ async function sendEmailJsNotification(bookingRef, notificationPayload) {
   }
 }
 
-// Single deduplicated booking notification dispatcher (Make.com + EmailJS + Admin Email + Traccar SMS)
-// Uses Zoho SMTP customer email only as fallback if EmailJS is not configured or fails, preventing duplicate customer emails.
-function sendBookingNotifications(booking) {
+// Single deduplicated booking notification dispatcher:
+// 1) Make.com webhook FIRST (with direct EmailJS fallback ONLY if Make.com is unconfigured or fails — zero duplicate emails)
+// 2) Zoho/Gmail SMTP customer email fallback ONLY if both Make.com and EmailJS fail/skip
+// 3) Admin alert copy to ADMIN_ALERT_EMAIL (default sahajcapitalautomobile@zohomail.in) via EmailJS fallback or SMTP
+// 4) Traccar SMS in parallel
+// Awaited inside route handlers so Render never kills outbound calls before completion (frontend already shows slip instantly).
+async function sendBookingNotifications(booking) {
   const bookingRef = sanitizeText(booking?.bookingRef || '', 60);
   const statusKey = booking?.isPaid ? 'PAID' : 'PENDING';
   const dedupeKey = `${bookingRef}:${statusKey}`;
@@ -853,34 +896,98 @@ function sendBookingNotifications(booking) {
   pruneIdempotencyMap(sentNotificationsByKey, BOOKING_IDEMPOTENCY_TTL_MS);
   if (bookingRef && sentNotificationsByKey.has(dedupeKey)) {
     console.log(`[Notifications] Skipped duplicate dispatch for ${dedupeKey}`);
-    return false;
+    return { duplicate: true };
   }
+
+  // Reserve key while in flight; release ONLY if every channel fails so retries can recover
   if (bookingRef) {
     sentNotificationsByKey.set(dedupeKey, { createdAt: Date.now() });
   }
 
   const notificationPayload = buildBookingNotificationPayload(booking);
+  const adminAlertEmail = getAdminAlertEmail();
 
-  setImmediate(() => {
-    void sendMakeWebhook(bookingRef, notificationPayload);
-  });
+  console.log(
+    `[Notifications] START [${dedupeKey}] customerEmail=${notificationPayload.to_email ? 'yes' : 'empty'} phone=${notificationPayload.customer_phone ? 'yes' : 'empty'}`
+  );
 
-  setImmediate(async () => {
-    const emailJsSent = await sendEmailJsNotification(bookingRef, notificationPayload);
-    if (!emailJsSent) {
-      void sendCustomerEmail(booking);
+  const emailFlowTask = (async () => {
+    // Primary: Make.com webhook
+    const makeOk = await sendMakeWebhook(bookingRef, notificationPayload);
+    if (makeOk) {
+      console.log(
+        `[Notifications] [${dedupeKey}] Make.com accepted — skipping direct EmailJS customer fallback to prevent duplicates.`
+      );
+      // Still send Admin SMTP alert if SMTP is configured (separate from Make.com customer flow)
+      const adminSmtpOk = await sendAdminEmail(booking);
+      return { makeOk: true, emailJsCustomerOk: false, smtpCustomerOk: false, adminSmtpOk };
     }
-  });
 
-  setImmediate(() => {
-    void sendAdminEmail(booking);
-  });
+    // Fallback: Direct EmailJS (Customer + Admin copy if distinct)
+    const emailJsCustomerOk = await sendEmailJsNotification(
+      bookingRef,
+      notificationPayload,
+      'Customer'
+    );
+    const smtpCustomerOk = emailJsCustomerOk ? false : await sendCustomerEmail(booking);
 
-  setImmediate(() => {
-    void sendTraccarSms(booking);
-  });
+    let adminEmailOk = false;
+    if (isValidEmail(adminAlertEmail)) {
+      if (adminAlertEmail.toLowerCase() !== notificationPayload.to_email.toLowerCase()) {
+        adminEmailOk = await sendEmailJsNotification(
+          bookingRef,
+          { ...notificationPayload, to_email: adminAlertEmail },
+          'Admin'
+        );
+      } else {
+        adminEmailOk = emailJsCustomerOk;
+      }
+      if (!adminEmailOk) {
+        adminEmailOk = await sendAdminEmail(booking);
+      }
+    }
 
-  return true;
+    return { makeOk: false, emailJsCustomerOk, smtpCustomerOk, adminEmailOk };
+  })();
+
+  const [emailResult, smsResult] = await Promise.allSettled([
+    emailFlowTask,
+    sendTraccarSms(booking),
+  ]);
+
+  const emailSummary =
+    emailResult.status === 'fulfilled'
+      ? emailResult.value
+      : { makeOk: false, emailJsCustomerOk: false, smtpCustomerOk: false, adminEmailOk: false };
+  const smsOk = smsResult.status === 'fulfilled' && Boolean(smsResult.value);
+
+  const anySucceeded = Boolean(
+    emailSummary.makeOk ||
+      emailSummary.emailJsCustomerOk ||
+      emailSummary.smtpCustomerOk ||
+      emailSummary.adminSmtpOk ||
+      emailSummary.adminEmailOk ||
+      smsOk
+  );
+
+  if (!anySucceeded && bookingRef) {
+    // Allow subsequent retries to re-attempt if every single provider failed
+    sentNotificationsByKey.delete(dedupeKey);
+  }
+
+  console.log(
+    `[Notifications] DONE [${dedupeKey}] anySucceeded=${anySucceeded} make=${Boolean(emailSummary.makeOk)} emailJsCustomer=${Boolean(emailSummary.emailJsCustomerOk)} smtpCustomer=${Boolean(emailSummary.smtpCustomerOk)} admin=${Boolean(emailSummary.adminSmtpOk || emailSummary.adminEmailOk)} sms=${smsOk}`
+  );
+
+  return {
+    duplicate: false,
+    anySucceeded,
+    makeOk: Boolean(emailSummary.makeOk),
+    emailJsCustomerOk: Boolean(emailSummary.emailJsCustomerOk),
+    smtpCustomerOk: Boolean(emailSummary.smtpCustomerOk),
+    adminOk: Boolean(emailSummary.adminSmtpOk || emailSummary.adminEmailOk),
+    smsOk,
+  };
 }
 
 // Health check
@@ -888,6 +995,28 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'SCA-SERVICE-BOOKING',
+  });
+});
+
+// Safe non-secret notification readiness check (booleans only — NEVER returns keys/tokens/URLs/emails)
+app.get('/api/health/notifications', (_req, res) => {
+  const smtpUser = normalizeEnvValue(process.env.SMTP_USER);
+  const smtpPass = normalizeEnvValue(process.env.SMTP_PASS);
+  res.json({
+    status: 'ok',
+    makeConfigured: Boolean(normalizeEnvValue(process.env.MAKE_WEBHOOK_URL)),
+    emailJsConfigured: Boolean(
+      normalizeEnvValue(process.env.EMAILJS_SERVICE_ID) &&
+        normalizeEnvValue(process.env.EMAILJS_TEMPLATE_ID) &&
+        normalizeEnvValue(process.env.EMAILJS_PUBLIC_KEY)
+    ),
+    emailJsHasPrivateKey: Boolean(normalizeEnvValue(process.env.EMAILJS_PRIVATE_KEY)),
+    smtpConfigured: Boolean(smtpUser && smtpPass),
+    smtpHostResolved: smtpUser ? resolveSmtpHost(smtpUser) : 'unconfigured',
+    traccarConfigured: Boolean(normalizeEnvValue(process.env.TRACCAR_SMS_TOKEN)),
+    traccarCustomUrlSet: Boolean(normalizeEnvValue(process.env.TRACCAR_SMS_URL)),
+    traccarHasDeviceId: Boolean(normalizeEnvValue(process.env.TRACCAR_DEVICE_ID)),
+    adminAlertEmailSet: isValidEmail(getAdminAlertEmail()),
   });
 });
 
@@ -1203,8 +1332,8 @@ app.post('/api/service/create-order', createOrderLimiter, async (req, res) => {
   }
 });
 
-// Pay-Later / Book Now & Pay After Service endpoint (instant HTTP 200, non-blocking notifications)
-app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
+// Pay-Later / Book Now & Pay After Service endpoint (awaits notifications cleanly; frontend shows slip immediately!)
+app.post('/api/service/book-pay-later', payLaterLimiter, async (req, res) => {
   try {
     const {
       bookingRef: clientBookingRef,
@@ -1303,8 +1432,8 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       response: responsePayload,
     });
 
-    // Fire-and-forget deduplicated notifications (Make.com + EmailJS + Admin + SMS) — respond immediately!
-    sendBookingNotifications({
+    // Await bounded notification dispatch so Render never kills outbound Make.com/EmailJS/Traccar calls mid-flight
+    const notificationStatus = await sendBookingNotifications({
       bookingRef,
       paymentId: '',
       paymentStatusLabel: 'PENDING - PAY AFTER SERVICE',
@@ -1322,7 +1451,11 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
       locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
-    return res.status(200).json(responsePayload);
+    return res.status(200).json({
+      ...responsePayload,
+      smsSent: Boolean(notificationStatus?.smsOk),
+      notifications: notificationStatus,
+    });
   } catch (err) {
     console.error('book-pay-later error:', err);
     return res.status(500).json({
@@ -1332,8 +1465,8 @@ app.post('/api/service/book-pay-later', payLaterLimiter, (req, res) => {
   }
 });
 
-// Verify Razorpay signature and immediately respond HTTP 200 (non-blocking Email/SMS)
-app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
+// Verify Razorpay signature and await bounded notifications (frontend already shows slip immediately!)
+app.post('/api/service/verify-and-notify', verifyPaymentLimiter, async (req, res) => {
   try {
     const {
       razorpay_order_id,
@@ -1461,8 +1594,8 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
     processedPaymentsByKey.set(`pay:${safePaymentId}`, cacheRecord);
     processedPaymentsByKey.set(`ord:${safeOrderId}`, cacheRecord);
 
-    // Fire-and-forget deduplicated notifications (Make.com + EmailJS + Admin + SMS) — respond HTTP 200 immediately!
-    sendBookingNotifications({
+    // Await bounded notification dispatch so Render never kills outbound Make.com/EmailJS/Traccar calls mid-flight
+    const notificationStatus = await sendBookingNotifications({
       bookingRef: safeBookingRef,
       paymentId: safePaymentId,
       paymentStatusLabel: 'PAID (Online via Razorpay)',
@@ -1480,7 +1613,11 @@ app.post('/api/service/verify-and-notify', verifyPaymentLimiter, (req, res) => {
       locationMapUrl: sanitizeGoogleMapsUrl(locationMapUrl),
     });
 
-    return res.status(200).json(responsePayload);
+    return res.status(200).json({
+      ...responsePayload,
+      smsSent: Boolean(notificationStatus?.smsOk),
+      notifications: notificationStatus,
+    });
   } catch (err) {
     console.error('verify-and-notify error:', err);
     return res.status(500).json({
