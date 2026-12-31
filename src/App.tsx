@@ -738,35 +738,56 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-neutral-50 text-black">
-      {/* TOP UTILITY BAR (Standard website info strip on tablet & desktop) */}
-      <div className="hidden md:block w-full bg-neutral-950 text-neutral-200 border-b border-neutral-800">
-        <div className="w-full max-w-7xl mx-auto h-9 px-6 lg:px-8 flex items-center justify-between gap-4 text-[11px] lg:text-xs font-medium">
-          <div className="flex items-center gap-1.5 min-w-0 truncate">
-            <Clock className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
-            <span className="truncate">
-              {BUSINESS_CONFIG.workingHours.days} · Doorstep:{' '}
-              {BUSINESS_CONFIG.workingHours.doorstepTimings}
-            </span>
-          </div>
-          <div className="flex items-center gap-4 shrink-0">
-            <a
-              href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
-              className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
+      {/* TOP UTILITY MARQUEE BAR (Continuously scrolling on mobile, tablet & desktop) */}
+      <div className="sca-marquee-wrapper w-full bg-neutral-950 text-neutral-100 border-b border-neutral-800 overflow-hidden select-none">
+        <div className="sca-marquee-track h-9 text-[11px] sm:text-xs font-medium whitespace-nowrap">
+          {[0, 1].map((loopIndex) => (
+            <div
+              key={loopIndex}
+              aria-hidden={loopIndex === 1 ? 'true' : undefined}
+              className="flex items-center shrink-0"
             >
-              <PhoneCall className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
-              <span>{BUSINESS_CONFIG.phoneDisplay}</span>
-            </a>
-            <span className="h-3 w-px bg-neutral-700" aria-hidden="true" />
-            <a
-              href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
-            >
-              <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>WhatsApp</span>
-            </a>
-          </div>
+              {[0, 1].map((repeatIndex) => {
+                const isDuplicate = loopIndex === 1 || repeatIndex === 1;
+                return (
+                  <div
+                    key={`${loopIndex}-${repeatIndex}`}
+                    aria-hidden={isDuplicate ? 'true' : undefined}
+                    className="flex items-center gap-4 sm:gap-5 pr-8 sm:pr-12 shrink-0"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-neutral-100">
+                      <Clock className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+                      <span>
+                        {BUSINESS_CONFIG.workingHours.days} · Doorstep:{' '}
+                        {BUSINESS_CONFIG.workingHours.doorstepTimings}
+                      </span>
+                    </span>
+                    <span className="h-3 w-px bg-neutral-700" aria-hidden="true" />
+                    <a
+                      href={`tel:${BUSINESS_CONFIG.phoneRaw}`}
+                      tabIndex={isDuplicate ? -1 : 0}
+                      className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
+                      <span>{BUSINESS_CONFIG.phoneDisplay}</span>
+                    </a>
+                    <span className="h-3 w-px bg-neutral-700" aria-hidden="true" />
+                    <a
+                      href={`https://wa.me/${BUSINESS_CONFIG.whatsappRaw}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      tabIndex={isDuplicate ? -1 : 0}
+                      className="inline-flex items-center gap-1.5 text-neutral-100 hover:text-white transition-colors whitespace-nowrap"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp</span>
+                    </a>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626] ml-2" aria-hidden="true" />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
         </div>
       </div>
 

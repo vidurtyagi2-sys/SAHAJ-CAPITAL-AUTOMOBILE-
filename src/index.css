@@ -141,6 +141,28 @@
   will-change: transform;
 }
 
+@keyframes sca-top-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.sca-marquee-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  animation: sca-top-marquee 26s linear infinite;
+  will-change: transform;
+}
+
+.sca-marquee-wrapper:hover .sca-marquee-track,
+.sca-marquee-wrapper:focus-within .sca-marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     animation-duration: 0.01ms !important;
@@ -154,7 +176,8 @@
   .animate-star-twinkle,
   .animate-badge-scale,
   .animate-badge-shine::after,
-  .animate-service-idle {
+  .animate-service-idle,
+  .sca-marquee-track {
     animation: none !important;
   }
 }
