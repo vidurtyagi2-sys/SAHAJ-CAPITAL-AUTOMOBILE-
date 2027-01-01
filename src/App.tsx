@@ -20,6 +20,7 @@ import {
   Compass,
   Menu,
   Clock,
+  ShoppingBag,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './firebase';
@@ -806,12 +807,12 @@ export default function App() {
           {/* Center: Desktop/Tablet Navigation Links (Matches md:hidden mobile bottom nav) */}
           <nav
             aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-0.5 lg:gap-2 min-w-0"
+            className="hidden md:flex items-center gap-0.5 lg:gap-1.5 min-w-0"
           >
             {[
               { id: 'home' as const, label: 'Home' },
               { id: 'packages' as const, label: 'Services' },
-              { id: 'track' as const, label: 'Track Booking' },
+              { id: 'track' as const, label: 'Track My Booking' },
               { id: 'contact' as const, label: 'Contact' },
             ].map((item) => {
               const isActive = activeTab === item.id;
@@ -820,7 +821,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigateTab(item.id)}
-                  className={`relative px-2.5 lg:px-4 h-[70px] inline-flex items-center text-[13px] lg:text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`relative px-2 lg:px-3.5 h-[70px] inline-flex items-center text-xs lg:text-sm whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
                       ? 'font-extrabold'
                       : 'font-semibold text-neutral-800 hover:text-black'
@@ -828,13 +829,22 @@ export default function App() {
                 >
                   <span>{item.label}</span>
                   <span
-                    className={`absolute bottom-0 left-2.5 right-2.5 lg:left-4 lg:right-4 h-[3px] rounded-t-full transition-opacity ${
+                    className={`absolute bottom-0 left-2 right-2 lg:left-3.5 lg:right-3.5 h-[3px] rounded-t-full transition-opacity ${
                       isActive ? 'bg-[#DC2626] opacity-100' : 'opacity-0'
                     }`}
                   />
                 </button>
               );
             })}
+            <a
+              href="https://sahajcapitalautomobile.com/shop"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="relative px-2 lg:px-3.5 h-[70px] inline-flex items-center gap-1.5 text-xs lg:text-sm font-semibold text-neutral-800 hover:text-[#DC2626] whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-[#DC2626] shrink-0 hidden xl:inline" />
+              <span>Genuine Parts</span>
+            </a>
           </nav>
 
           {/* Right: Account, Primary CTA & Mobile Menu */}
@@ -1003,7 +1013,7 @@ export default function App() {
                   }`}
                 >
                   <Compass className="w-4 h-4 text-black" />
-                  <span>Track Booking</span>
+                  <span>Track My Booking</span>
                 </button>
 
                 <button
@@ -1031,6 +1041,17 @@ export default function App() {
                   <CallIcon className="w-4 h-4" />
                   <span>Contact &amp; Workshop Map</span>
                 </button>
+
+                <a
+                  href="https://sahajcapitalautomobile.com/shop"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setIsMenuOpen(false)}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl text-left text-sm font-extrabold flex items-center gap-3 transition-colors text-black hover:bg-red-50"
+                >
+                  <ShoppingBag className="w-4 h-4 text-[#DC2626]" />
+                  <span>Genuine Parts</span>
+                </a>
 
                 <div className="pt-3 mt-3 border-t border-neutral-200 space-y-2">
                   <button
